@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy policy · Vayro</title>
+<meta name="referrer" content="no-referrer">
+<link rel="icon" href="icons/favicon-32.png">
+<style>
+  :root { color-scheme: dark light; --bg:#0d0b1a; --card:rgba(28,24,54,.75); --text:#f4f2ff; --muted:#b3aed6; --accent:#9d8cff; --line:rgba(255,255,255,.1); }
+  @media (prefers-color-scheme: light) { :root { --bg:#f4f1ff; --card:rgba(255,255,255,.85); --text:#1b1733; --muted:#5b5678; --accent:#5a3ee6; --line:rgba(40,20,120,.12); } }
+  body { margin:0; font:16px/1.6 ui-rounded,"Segoe UI",system-ui,-apple-system,Roboto,"Noto Sans","Noto Sans Gujarati",sans-serif; color:var(--text);
+    background: radial-gradient(60% 50% at 10% 0%, #6d3df555, transparent), radial-gradient(50% 40% at 100% 30%, #0fb5a544, transparent), var(--bg); min-height:100vh; }
+  main { max-width: 820px; margin: 0 auto; padding: 32px 18px 60px; }
+  .card { background: var(--card); border:1px solid var(--line); border-radius: 24px; padding: 22px 22px 8px; margin: 18px 0; backdrop-filter: blur(16px); }
+  h1 { font-size: 30px; margin: 0 0 4px; } h2 { font-size: 19px; margin: 22px 0 6px; } p, li { color: var(--text); } .muted { color: var(--muted); }
+  a { color: var(--accent); } table { width:100%; border-collapse: collapse; font-size: 14.5px; } td, th { text-align:left; padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .lang { display:flex; gap:8px; } .lang a { padding:6px 14px; border-radius:999px; border:1px solid var(--line); text-decoration:none; }
+</style>
+</head>
+<body>
+<main>
+  <p><a href="./">← Back to Vayro</a></p>
+  <h1>Privacy policy</h1>
+  <p class="muted">Version 2026-12 (v2: push, admins, announcements) · Applies to this Vayro installation. Written to meet the Digital Personal Data Protection Act, 2023 and the DPDP Rules, 2025.</p>
+  <div class="lang"><a href="#en">English</a><a href="#gu">ગુજરાતી</a></div>
+
+  <section class="card" id="en" lang="en">
+    <h2>1. Who we are</h2>
+    <p>Vayro is a chat app run by the operator of this website (the “Data Fiduciary”). <strong>[Operator: replace with your name/organisation and address.]</strong></p>
+
+    <h2>2. What we collect and why</h2>
+    <table>
+      <tr><th>Data</th><th>Why</th><th>Kept until</th></tr>
+      <tr><td>Email address</td><td>To create your account and sign you in</td><td>You delete your account</td></tr>
+      <tr><td>Username, display name, “about”, optional photo</td><td>So people can find and recognise you</td><td>You change or delete it</td></tr>
+      <tr><td>Your device’s public encryption key</td><td>So others can encrypt messages to you</td><td>You delete your account</td></tr>
+      <tr><td>Encrypted messages and files (ciphertext)</td><td>To deliver them. We cannot read them.</td><td>Files: deleted once every recipient has downloaded them, or 30 days at most. Messages: until you delete your account (the sender can “delete for everyone” at any time).</td></tr>
+      <tr><td>Chat membership, message times, file size, delivered/read times, reactions, last-seen time</td><td>To show ticks, unread counts, “online / last seen” and to sort chats</td><td>Deleted with the message or your account</td></tr>
+      <tr><td>Push notification token (only if you turn on push in Settings), device type (Android / iPhone / desktop)</td><td>To tell your phone “new message from X” or “incoming call” when Vayro is closed. The notification shows the sender’s name only, <strong>never the message</strong>.</td><td>You turn push off, sign out, get blocked, or delete your account. Tokens that stop working are removed automatically. Max 5 devices.</td></tr>
+      <tr><td>Call “ring” records (who called whom, voice/video, time)</td><td>To ring the other person’s phone through push</td><td>Deleted automatically after 1 day</td></tr>
+      <tr><td>Announcements you have read</td><td>To show which “Vayro Official” messages are new</td><td>Deleted with your account</td></tr>
+    </table>
+    <p>We do <strong>not</strong> collect your contacts, location, phone number, or device identifiers. There are <strong>no ads, no analytics, no trackers and no third-party cookies</strong>. Nothing is sold or shared for marketing.</p>
+
+    <h2>3. End-to-end encryption</h2>
+    <p>Messages, photos, videos, voice notes and documents are encrypted on your device (ECDH P-256 + AES-256-GCM) before they are uploaded. Only members of the chat hold the keys. Voice and video calls go directly between devices and are encrypted with DTLS-SRTP. Your private key never leaves your device; if you change device, earlier messages cannot be read on the new one.</p>
+
+    <h2>4. Where data is processed</h2>
+    <p>Encrypted data is stored with our hosting processor Supabase (database, authentication, file storage, realtime; region: Mumbai, India). The website files are served by GitHub Pages. If push is turned on, Google Firebase Cloud Messaging delivers the notification to your device; it receives your push token and the short notification text (sender name or “Incoming call”), never message content. Call connection details pass through Google’s public STUN servers (and a TURN relay if the operator configured one); these see network addresses only, never content.</p>
+
+    <h2>4a. What the Vayro team (admins) can and cannot do</h2>
+    <p>A small number of operator accounts (“admins”) can open an admin panel. Admins <strong>can</strong>: see the list of accounts (email, username, name, join date, last-seen time, number of push devices), see total counts (users, messages, sign-ups per day), block or unblock an account (with a reason that is shown to you), delete an account that breaks the rules, and send announcements. Admins <strong>cannot</strong> read your messages, photos, voice notes, files or calls — they are end-to-end encrypted and the server only has ciphertext. Every admin action is written to an append-only audit log, kept for 1 year.</p>
+    <h2>4b. Announcements (“Vayro Official”)</h2>
+    <p>The team may send short announcements (service news, safety notices) to all users or to selected users. They appear in a read-only, verified “Vayro Official” chat and, if push is on, as a notification. Announcements are written by the team, so they are <strong>not</strong> end-to-end encrypted. You cannot reply to them. We do not send advertising.</p>
+
+    <h2>5. Your rights</h2>
+    <ul>
+      <li><strong>Access / portability</strong>: Settings → <em>Download my data</em> gives you a JSON file of your data.</li>
+      <li><strong>Correction</strong>: edit your profile any time in Settings.</li>
+      <li><strong>Push</strong>: turn push notifications on or off at any time in Settings (or in your browser’s site settings).</li>
+      <li><strong>If your account is blocked</strong>: you will see the reason. Write to the grievance contact if you think it is a mistake; you can still ask for erasure.</li>
+      <li><strong>Erasure and withdrawal of consent</strong>: Settings → <em>Delete my account and all data</em> removes your profile, keys, messages you sent, reactions and all your uploaded files immediately.</li>
+      <li><strong>Nominate</strong> a person to exercise your rights if you die or become unable to — write to the grievance contact below.</li>
+      <li><strong>Grievance</strong>: contact us below; we reply within 7 days and resolve within 30 days. If not satisfied you may approach the Data Protection Board of India.</li>
+    </ul>
+
+    <h2>6. Children</h2>
+    <p>Vayro is meant for people aged 18 and over. If you are under 18, please use it only with verifiable consent from a parent or guardian.</p>
+
+    <h2>7. Security and breaches</h2>
+    <p>All traffic uses HTTPS. Database access is limited by row-level security so you can only read chats you belong to. If a personal-data breach happens we will inform affected users and the Data Protection Board as required.</p>
+
+    <h2>8. Grievance Officer / contact</h2>
+    <p><strong>[Name — replace]</strong><br>Email: <a href="mailto:grievance@example.com">grievance@example.com</a> <span class="muted">(replace with your real address)</span></p>
+  </section>
+
+  <section class="card" id="gu" lang="gu">
+    <h2>ગોપનીયતા નીતિ (સરળ ગુજરાતી)</h2>
+    <p><strong>અમે શું લઈએ છીએ:</strong> તમારું ઈમેલ (લૉગિન માટે), યુઝરનેમ, નામ, “about” અને ઇચ્છો તો ફોટો. તમારા ફોનની એન્ક્રિપ્શન “public key”.</p>
+    <p><strong>મેસેજ:</strong> તમારા મેસેજ, ફોટા, વિડિયો, વૉઇસ નોટ અને ફાઇલ તમારા ફોનમાં જ તાળાબંધ (એન્ક્રિપ્ટ) થાય છે. સર્વર પર ફક્ત તાળાબંધ ડેટા જ રહે છે — અમે તે વાંચી શકતા નથી. કૉલ સીધા બે ફોન વચ્ચે એન્ક્રિપ્ટેડ જાય છે.</p>
+    <p><strong>પુશ નોટિફિકેશન:</strong> તમે Settingsમાં ચાલુ કરો તો જ. તેમાં ફક્ત મોકલનારનું નામ દેખાય છે, મેસેજ ક્યારેય નહીં. Settingsમાંથી ગમે ત્યારે બંધ કરી શકો છો.</p>
+    <p><strong>એડમિન (Vayro ટીમ):</strong> એકાઉન્ટની યાદી, ગણતરી અને “last seen” જોઈ શકે છે, નિયમ તોડનાર એકાઉન્ટ બ્લોક કે ડિલીટ કરી શકે છે, અને જાહેરાત મોકલી શકે છે. પણ તમારા મેસેજ, ફોટા કે કૉલ <strong>વાંચી શકતા નથી</strong>. દરેક એડમિન કામ લૉગમાં નોંધાય છે.</p>
+    <p><strong>“Vayro Official” જાહેરાત:</strong> ટીમ તરફથી સૂચનાઓ. તે એન્ક્રિપ્ટેડ નથી અને તેનો જવાબ આપી શકાતો નથી. જાહેરાતો (ads) નહીં.</p>
+    <p><strong>કેટલો સમય:</strong> બધા લોકો ફાઇલ ડાઉનલોડ કરી લે પછી, અથવા વધુમાં વધુ 30 દિવસમાં, ફાઇલ સર્વર પરથી કાઢી નાખવામાં આવે છે.</p>
+    <p><strong>શું નથી કરતા:</strong> કોઈ જાહેરાત નહીં, કોઈ ટ્રેકિંગ નહીં, કોઈ analytics નહીં. તમારો ડેટા વેચતા નથી.</p>
+    <p><strong>તમારા અધિકાર:</strong> Settings → “Download my data” થી તમારો ડેટા ડાઉનલોડ કરો. Settings → “Delete my account and all data” થી એકાઉન્ટ અને બધો ડેટા તરત કાઢી શકો છો (આથી તમારી સંમતિ પણ પાછી ખેંચાય છે). પ્રોફાઇલ ગમે ત્યારે બદલી શકો છો.</p>
+    <p><strong>ફરિયાદ:</strong> નીચેના ઈમેલ પર લખો. અમે 7 દિવસમાં જવાબ આપીશું. સંતોષ ન થાય તો તમે Data Protection Board of India પાસે જઈ શકો છો.</p>
+    <p><strong>ફરિયાદ અધિકારી:</strong> [નામ — બદલો] · <a href="mailto:grievance@example.com">grievance@example.com</a></p>
+    <p class="muted">18 વર્ષથી ઓછી ઉંમરના લોકો માતા-પિતાની સંમતિ સાથે જ ઉપયોગ કરે.</p>
+  </section>
+</main>
+</body>
+</html>
