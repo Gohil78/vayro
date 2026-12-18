@@ -1,0 +1,10 @@
+# Android build outputs / secrets never belong in the repo
+*.apk
+*.aab
+*.jks
+*.keystore
+android-shell/node_modules/
+android-shell/www/
+**/build/
+**/.gradle/
+local.properties

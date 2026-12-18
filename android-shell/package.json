@@ -1,0 +1,17 @@
+{
+  "name": "vayro-android-shell",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Capacitor Android wrapper that bundles the Vayro web app (repo root) into an APK.",
+  "scripts": {
+    "prepare-www": "bash scripts/prepare-www.sh",
+    "sync": "npm run prepare-www && npx cap sync android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/core": "^9.2.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.2.0"
+  }
+}

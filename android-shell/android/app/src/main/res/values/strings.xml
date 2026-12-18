@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Vayro</string>
+    <string name="title_activity_main">Vayro</string>
+    <string name="package_name">com.gohil78.vayro</string>
+    <string name="custom_url_scheme">com.gohil78.vayro</string>
+</resources>
