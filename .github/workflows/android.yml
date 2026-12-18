@@ -14,6 +14,7 @@ on:
       - 'schema.sql'
       - 'deploy.sh'
       - 'firebase.json'
+      - '.github/workflows/publish-staged-apk.yml'
   workflow_dispatch:
 
 permissions:

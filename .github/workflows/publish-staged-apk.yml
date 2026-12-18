@@ -1,0 +1,38 @@
+name: Publish staged APK
+
+# Manual fallback: publishes an APK that was signed offline and pushed to the
+# temporary branch `apk-staging` (file: vayro.apk) as the "latest" release asset,
+# then deletes that branch. Used only while the signing secrets are not set.
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: Branch holding the signed vayro.apk
+        default: apk-staging
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-staged-apk
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch }}
+      - name: Upload to release "latest"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          ls -la vayro.apk
+          unzip -l vayro.apk | grep -q AndroidManifest.xml
+          gh release view latest >/dev/null 2>&1 || gh release create latest --title "Vayro Android" --notes "Vayro for Android." --latest
+          gh release upload latest vayro.apk --clobber
+          gh release edit latest --latest
+          git push origin --delete "${{ inputs.branch }}"
