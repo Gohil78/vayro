@@ -18,7 +18,7 @@ const THEME_KEY = 'hush.theme';
 function applyTheme(t) {
   const mode = t || localStorage.getItem(THEME_KEY) || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
   document.documentElement.dataset.theme = mode;
-  document.querySelector('meta[name=theme-color]')?.setAttribute('content', mode === 'light' ? '#f4f1ff' : '#0d0b1a');
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', mode === 'light' ? '#faf8f3' : '#000000');
   return mode;
 }
 applyTheme();

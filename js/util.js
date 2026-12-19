@@ -179,7 +179,7 @@ export function initials(name) {
 export function avatar(name, url, size = 44, extra = '') {
   const hh = hue(name);
   const el = h('div', { class: 'avatar ' + extra, style: { width: size + 'px', height: size + 'px', fontSize: Math.round(size * 0.38) + 'px',
-    background: `linear-gradient(135deg, hsl(${hh} 75% 55%), hsl(${(hh + 50) % 360} 80% 45%))` }, 'aria-hidden': 'true' }, initials(name));
+    background: `hsl(${hh} 7% var(--av-l, 30%))` }, 'aria-hidden': 'true' }, initials(name));
   if (url) {
     const img = h('img', { src: url, alt: '', loading: 'lazy', decoding: 'async' });
     img.onerror = () => img.remove();
