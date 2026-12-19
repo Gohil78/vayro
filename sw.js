@@ -73,12 +73,33 @@ function pushData(e) {
   return { type: d.type || 'message', title: d.title || 'Vayro', body: d.body || 'New message', chat: d.chat || '', tag: d.tag || d.chat || 'hush' };
 }
 
+// Muted / hidden chats (written by the app into IndexedDB "hush" → kv → notifyPrefs).
+function notifyPrefs() {
+  return new Promise((res) => {
+    try {
+      const r = indexedDB.open('hush');
+      r.onupgradeneeded = () => r.transaction.abort();   // never create the app's DB from here
+      r.onerror = () => res(null);
+      r.onsuccess = () => {
+        const db = r.result;
+        if (!db.objectStoreNames.contains('kv')) { db.close(); return res(null); }
+        const g = db.transaction('kv').objectStore('kv').get('notifyPrefs');
+        g.onsuccess = () => { res(g.result || null); db.close(); };
+        g.onerror = () => { res(null); db.close(); };
+      };
+    } catch { res(null); }
+  });
+}
+
 self.addEventListener('push', (e) => {
   const d = pushData(e);
   e.waitUntil((async () => {
     // If Vayro is open and visible on screen, the app already shows the message live.
     const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     if (d.type === 'message' && wins.some((w) => w.visibilityState === 'visible' && w.focused)) return;
+    const np = d.chat ? await notifyPrefs() : null;
+    if (d.type === 'message' && np?.muted?.includes(d.chat)) return;
+    if (np?.hidden?.includes(d.chat)) { d.title = 'Vayro'; d.body = 'New message'; }
     const call = d.type === 'call';
     await self.registration.showNotification(d.title, {
       body: d.body, tag: d.tag, renotify: true,
