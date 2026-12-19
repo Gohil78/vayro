@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "66581415988",
+    "project_id": "vayro-8d5b2",
+    "storage_bucket": "vayro-8d5b2.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:66581415988:android:ce17d201efe30fdd976261",
+        "android_client_info": {
+          "package_name": "com.gohil78.vayro"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCIY-opaPSOR_rtgW9zzzZLAK9RU5nwt8w"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
