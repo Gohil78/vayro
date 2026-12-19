@@ -20,7 +20,7 @@ val keystoreFile: String? = System.getenv("ANDROID_KEYSTORE_FILE")?.takeIf { it.
 
 android {
     namespace = "com.gohil78.vayro"
-    compileSdk = flutter.compileSdkVersion
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
