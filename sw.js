@@ -1,13 +1,14 @@
 // Vayro service worker: offline app shell + CDN module cache.
 // Bump VERSION when you change files so phones pick up the update.
-const VERSION = 'hush-v2.0.0';
+const VERSION = 'hush-v3.0.0';
 const SHELL = [
   './', './index.html', './privacy.html', './manifest.webmanifest', './config.js',
   './css/app.css',
   './js/app.js', './js/chatview.js', './js/calls.js', './js/crypto.js', './js/emoji.js',
   './js/media.js', './js/store.js', './js/supa.js', './js/util.js', './js/push.js', './js/official.js',
+  './js/i18n.js', './js/i18n-dict.js', './js/native.js', './js/prefs.js', './js/p2p.js', './js/opfs-worker.js',
   './admin.html', './js/admin.js',
-  './icons/icon-192.png', './icons/icon-512.png', './icons/favicon-32.png',
+  './icons/icon-192.png', './icons/icon-512.png', './icons/favicon-32.png', './icons/logo-mark.svg',
 ];
 const CDN = /^https:\/\/(esm\.sh|cdn\.jsdelivr\.net|www\.gstatic\.com\/firebasejs)\//;
 

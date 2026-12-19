@@ -5,6 +5,7 @@
 import { CONFIG } from '../config.js';
 import { chOpts, sendTo } from './supa.js';
 import { h, icon, toast, haptic, avatar, fmtDur, uuid } from './util.js';
+import { t } from './i18n.js';
 
 function iceServers() {
   const list = [...CONFIG.ICE_SERVERS];
@@ -50,6 +51,8 @@ export class CallManager {
     const { sb, me } = this.app;
     this.inbox = sb.channel('inbox:' + me.id, chOpts())
       .on('broadcast', { event: 'call' }, ({ payload }) => this.onSignal(payload).catch((e) => console.warn('call signal', e)))
+      // big-file (P2P) transfers share this inbox for their signalling
+      .on('broadcast', { event: 'ft' }, ({ payload }) => this.app.p2p?.onSignal(payload).catch((e) => console.warn('ft signal', e)))
       .subscribe();
   }
   destroy() {
@@ -61,7 +64,8 @@ export class CallManager {
   send(to, msg) { return sendTo(this.app.sb, 'inbox:' + to, 'call', { ...msg, from: this.app.me.id }); }
 
   async start(peerId, video) {
-    if (this.call) return toast('You are already in a call');
+    if (this.call) return toast(t('You are already in a call'));
+    if (this.app.prefs?.isBlocked(peerId)) return toast(t('Unblock this contact to call them'));
     if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) return toast('Calls need HTTPS and a modern browser');
     const peer = await this.app.profileOf(peerId);
     const c = this.call = { id: uuid(), peerId, peer, video, outgoing: true, state: 'calling', facing: 'user' };
@@ -114,6 +118,7 @@ export class CallManager {
     if (m.t === 'offer') {
       if (c && c.id === m.callId) return;              // re-offer of the call we already show
       if (this.finished.has(m.callId)) return;         // re-offer of a call we declined / missed
+      if (this.app.prefs?.isBlocked(m.from)) return;   // blocked: never ring
       if (c) { this.send(m.from, { t: 'busy', callId: m.callId }); return; }
       const peer = await this.app.profileOf(m.from);
       if (!peer) return; // not someone we share a chat with
@@ -171,7 +176,7 @@ export class CallManager {
     }
   }
 
-  decline() { const c = this.call; if (!c) return; this.send(c.peerId, { t: 'decline', callId: c.id }); this.end(false); }
+  decline() { const c = this.call; if (!c) return; c.declined = true; this.send(c.peerId, { t: 'decline', callId: c.id }); this.end(false); }
   hangup() { const c = this.call; if (!c) return; this.send(c.peerId, { t: c.state === 'calling' ? 'cancel' : 'end', callId: c.id }); this.end(false, 'Call ended'); }
 
   onConnected() {
@@ -186,6 +191,7 @@ export class CallManager {
   end(isError, msg) {
     const c = this.call; if (!c) return;
     this.call = null;
+    this.log(c);
     this.finished.add(c.id); if (this.finished.size > 50) this.finished.delete(this.finished.values().next().value);
     clearTimeout(c.timeout); clearTimeout(c.dc); clearInterval(c.tick); clearInterval(c.reoffer);
     c.tone?.stop();
@@ -200,6 +206,20 @@ export class CallManager {
       this.ui = null;
     }
     if (msg) toast(msg);
+  }
+
+  /** Local call history for the Calls tab (kept on this device only). */
+  log(c) {
+    try {
+      const key = 'hush.calls.' + this.app.me.id;
+      const list = JSON.parse(localStorage.getItem(key) || '[]');
+      const answered = !!c.t0;
+      const result = answered ? 'answered' : c.outgoing ? 'unanswered' : c.declined ? 'declined-in' : 'missed';
+      list.unshift({ id: c.id, peer: c.peerId, video: !!c.video, out: !!c.outgoing, result, at: Date.now(), dur: answered ? Math.round((Date.now() - c.t0) / 1000) : 0 });
+      localStorage.setItem(key, JSON.stringify(list.slice(0, 100)));
+      this.app.renderTabbar?.();
+      if (this.app.tab === 'calls') this.app.renderTabBody?.();
+    } catch {}
   }
 
   // ---- in-call controls

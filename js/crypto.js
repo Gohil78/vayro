@@ -158,3 +158,25 @@ export async function keyFingerprint(jwk) {
   const h = new Uint8Array(await subtle.digest('SHA-256', te.encode(jwk.x + jwk.y)));
   return Array.from(h.slice(0, 8), (b) => b.toString(16).padStart(2, '0')).join('').match(/.{4}/g).join(' ').toUpperCase();
 }
+
+// ---- live typing preview (1:1 chats). The draft text is encrypted with a key
+// both people derive on their own: ECDH(my device key, their device key) →
+// HKDF (separate salt/info from message keys). The server relays only ciphertext.
+const draftCache = new Map();
+export async function draftKey(myPriv, theirPub, chatId, cacheId) {
+  if (cacheId && draftCache.has(cacheId)) return draftCache.get(cacheId);
+  const bits = await subtle.deriveBits({ name: 'ECDH', public: theirPub }, myPriv, 256);
+  const hk = await subtle.importKey('raw', bits, 'HKDF', false, ['deriveKey']);
+  const key = await subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: te.encode('hush/draft/v1/' + chatId), info: te.encode('hush typing preview') },
+    hk, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  if (cacheId) { if (draftCache.size > 100) draftCache.delete(draftCache.keys().next().value); draftCache.set(cacheId, key); }
+  return key;
+}
+export async function sealText(key, text) {
+  const iv = rand(12);
+  const c = await subtle.encrypt({ name: 'AES-GCM', iv }, key, te.encode(text));
+  return { iv: toB64(iv), c: toB64(c) };
+}
+export async function openText(key, iv, c) {
+  return td.decode(await subtle.decrypt({ name: 'AES-GCM', iv: fromB64(iv) }, key, fromB64(c)));
+}

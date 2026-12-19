@@ -2,7 +2,7 @@
 // device keys, realtime subscriptions, offline outbox, storage hygiene.
 import { CONFIG } from '../config.js';
 import { getClient, configured, chOpts, isNetworkError, isAuthError } from './supa.js';
-import { h, $, icon, iconBtn, toast, haptic, sheet, confirmDialog, fmtListTime, fmtFull, fmtSize, avatar, uuid, debounce, downloadBlob } from './util.js';
+import { h, $, icon, iconBtn, toast, haptic, sheet, confirmDialog, fmtListTime, fmtFull, fmtSize, fmtLastSeen, fmtDur, avatar, uuid, debounce, downloadBlob, popMenu, onLongPress, isTouch } from './util.js';
 import * as E2E from './crypto.js';
 import { t, LANGS, getLang, setLang } from './i18n.js';
 import * as S from './store.js';
@@ -10,6 +10,9 @@ import { uploadEncrypted, compressImage } from './media.js';
 import { ChatView, mediaLabel } from './chatview.js';
 import { CallManager } from './calls.js';
 import { pushConfigured, pushAvailable, pushState, enablePush, disablePush, refreshPush, forgetPush } from './push.js';
+import { Prefs } from './prefs.js';
+import { P2P } from './p2p.js';
+import { isNative, appHidden, onAppState, setNativeTheme, nativeNotify, onOpenChat, nativeInfo } from './native.js';
 import { OfficialView, OFFICIAL_ID, officialName, officialAvatar, officialBanner, verifiedBadge } from './official.js';
 
 const root = document.getElementById('app');
@@ -20,6 +23,7 @@ function applyTheme(t) {
   const mode = t || localStorage.getItem(THEME_KEY) || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
   document.documentElement.dataset.theme = mode;
   document.querySelector('meta[name=theme-color]')?.setAttribute('content', mode === 'light' ? '#faf8f3' : '#000000');
+  setNativeTheme(mode !== 'light');
   return mode;
 }
 applyTheme();
@@ -104,12 +108,18 @@ class App {
   async enterApp() {
     this.profiles.set(this.me.id, this.profile);
     await this.ensureDeviceKey();
+    this.prefs = new Prefs(this);
+    this.prefs.loadLocal();
+    await this.prefs.load().catch((e) => console.warn('prefs', e));
     this.renderShell();
+    this.p2p = new P2P(this);
     this.calls = new CallManager(this);
     this.calls.init();
     this.subscribe();
     this.startPresence();
     await this.loadChats();
+    onOpenChat((chat) => this.openFromNotification(chat));
+    if (isNative) this.autoNativePush();
     this.sb.rpc('mark_delivered', { p_chat: null });
     this.flushOutbox();
     this.loadAnnouncements();
@@ -130,11 +140,13 @@ class App {
   teardown() {
     this.view?.destroy(); this.view = null;
     this.calls?.destroy(); this.calls = null;
+    this.p2p?.destroy(); this.p2p = null;
     for (const ch of this.subs) this.sb.removeChannel(ch);
     this.subs = [];
     this.intervals.forEach(clearInterval); this.intervals = [];
     removeEventListener('online', this.onOnline); removeEventListener('offline', this.onOffline);
     document.removeEventListener('visibilitychange', this.onVis);
+    this.offAppState?.();
     this.stopAudio();
     this.announcements = []; this.isAdmin = false;
     this.chats.clear(); this.profiles.clear(); this.pubs.clear(); this.memberCache.clear(); this.decCache.clear();
@@ -280,6 +292,7 @@ class App {
       this.decCache.set(id + '|', { payload });
       this.bumpChat(chatId, { ...localRow, ...item.row, created_at: now }, payload);
       await this.deliver(item);
+      return id;
     } catch (err) {
       console.warn('send failed', err);
       if (!item?.row) { view()?.removeLocal(id); toast('Could not encrypt the message: ' + (err.message || err)); }
@@ -382,6 +395,7 @@ class App {
     const go = h('button', { class: 'btn primary', disabled: true, onclick: async () => {
       s.close();
       let blob = null;
+      if (m.payload.m?.p2p) return toast(t('Big files sent directly can’t be forwarded'));
       if (m.payload.m) {
         try { const { fetchMedia } = await import('./media.js'); blob = await fetchMedia(this, m); }
         catch { return toast('This media is no longer available to forward'); }
@@ -399,7 +413,7 @@ class App {
 
   // ---------------------------------------------------------------- receipts & media hygiene
   markRead = debounce(async (chatId) => {
-    if (document.hidden || this.view?.chat.id !== chatId) return;
+    if (appHidden() || this.view?.chat.id !== chatId) return;
     const c = this.chats.get(chatId);
     if (c && c.unread) { c.unread = 0; this.renderChatItem(c); this.updateTitle(); }
     await this.sb.rpc('mark_read', { p_chat: chatId });
@@ -429,10 +443,12 @@ class App {
     const ch = this.sb.channel('db:' + this.me.id)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, ({ new: row }) => this.onMessageInsert(row))
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'messages' }, ({ new: row }) => this.onMessageUpdate(row))
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'receipts' }, ({ new: r }) => this.view?.onReceipt(r))
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'receipts' }, ({ new: r }) => { this.view?.onReceipt(r); this.onListReceipt(r); })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'reactions' }, (p) => this.view?.onReaction(p.eventType, p.eventType === 'DELETE' ? p.old : p.new))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_members', filter: 'user_id=eq.' + this.me.id }, () => this.loadChats())
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'broadcasts' }, () => this.loadAnnouncements(true))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_prefs', filter: 'user_id=eq.' + this.me.id }, (p) => { this.prefs.apply(p.eventType === 'DELETE' ? p.old : p.new, p.eventType === 'DELETE'); this.renderChatList(); this.updateTitle(); })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'blocks', filter: 'blocker=eq.' + this.me.id }, () => this.prefs.load().then(() => this.view?.refreshBlocked?.()))
       .subscribe((status) => { if (status === 'SUBSCRIBED' && this.wasDown) { this.wasDown = false; this.loadChats(); this.view && this.openChat(this.view.chat.id, false); } if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') this.wasDown = true; });
     this.subs.push(ch);
   }
@@ -441,20 +457,41 @@ class App {
     if (!this.chats.has(row.chat_id)) { await this.loadChats(); }
     const mine = row.sender_id === this.me.id;
     const d = await this.decrypt(row);
-    const open = this.view?.chat.id === row.chat_id && !document.hidden;
+    const open = this.view?.chat.id === row.chat_id && !appHidden();
     const c = this.chats.get(row.chat_id);
     if (c && !mine && !open && !this.decCache.has(row.id + '|seen')) { c.unread = (c.unread || 0) + 1; this.decCache.set(row.id + '|seen', true); }
+    if (c && !mine) c.lastTick = null;
+    if (mine && c) c.lastTick = 'sent';
     this.bumpChat(row.chat_id, row, d.payload, d.err);
     if (this.view?.chat.id === row.chat_id) this.view.onInsert(row);
+    if (d.payload?.m?.p2p && !mine) this.p2p?.noteIncoming(row, d.payload);
     if (!mine) {
       this.deliveredSoon();
       if (open) this.markRead(row.chat_id);
-      else {
-        this.blip();
-        const name = c ? this.chatName(c) : 'New message';
-        this.notify(name, d.payload?.t ? (c?.is_group ? this.nameOf(row.sender_id) + ': ' : '') + d.payload.t.slice(0, 80) : mediaLabel(row.kind), row.chat_id);
+      else if (!this.prefs.isMuted(row.chat_id) && !this.prefs.isBlocked(row.sender_id)) {
+        const hidden = this.prefs.isHidden(row.chat_id);
+        if (!hidden) this.blip();
+        const name = hidden ? CONFIG.APP_NAME : c ? this.chatName(c) : t('New message');
+        const body = hidden ? t('New message') : d.payload?.t ? (c?.is_group ? this.nameOf(row.sender_id) + ': ' : '') + d.payload.t.slice(0, 80) : mediaLabel(row.kind);
+        this.notify(name, body, row.chat_id);
       }
     }
+  }
+
+  onListReceipt(r) {
+    for (const c of this.chats.values()) {
+      if (c.last?.id !== r.message_id || c.last.sender_id !== this.me.id) continue;
+      (c.rc || (c.rc = new Map())).set(r.user_id, r);
+      c.lastTick = this.tickOf(c);
+      this.renderChatItem(c);
+    }
+  }
+  tickOf(c) {
+    const rs = [...(c.rc?.values() || [])];
+    const n = Math.max(1, (c.member_count || 2) - 1);
+    if (rs.length >= n && rs.every((r) => r.read_at)) return 'read';
+    if (rs.length >= n && rs.every((r) => r.delivered_at)) return 'delivered';
+    return 'sent';
   }
   deliveredSoon = debounce(() => this.sb.rpc('mark_delivered', { p_chat: null }), 300);
 
@@ -471,15 +508,16 @@ class App {
     const me = this.me.id;
     const ch = this.sb.channel('presence:' + me, chOpts({ presence: { key: me } }));
     const track = () => ch.track({ at: Date.now() }).catch(() => {});
-    ch.subscribe((status) => { if (status === 'SUBSCRIBED' && !document.hidden) track(); });
+    ch.subscribe((status) => { if (status === 'SUBSCRIBED' && !appHidden()) track(); });
     this.subs.push(ch);
     const seen = () => this.sb.from('profiles').update({ last_seen: new Date().toISOString() }).eq('id', me).then(() => {}, () => {});
     this.onVis = () => {
-      if (document.hidden) { ch.untrack().catch(() => {}); seen(); }
+      if (appHidden()) { ch.untrack().catch(() => {}); seen(); if (this.prefs) this.prefs.unlocked = false; if (this.view?.chat && this.prefs?.isHidden(this.view.chat.id)) this.closeChat(); }
       else { this.sb.auth.startAutoRefresh?.(); track(); seen(); this.flushOutbox(); if (this.view) this.markRead(this.view.chat.id); }
     };
     document.addEventListener('visibilitychange', this.onVis);
-    this.intervals.push(setInterval(() => { if (!document.hidden) seen(); }, 120e3));
+    this.offAppState = onAppState(() => this.onVis());
+    this.intervals.push(setInterval(() => { if (!appHidden()) seen(); }, 120e3));
     seen();
   }
 
@@ -517,11 +555,13 @@ class App {
 
   // ---------------------------------------------------------------- notifications & sounds
   async notify(title, body, tag) {
-    if (!document.hidden || !('Notification' in window) || Notification.permission !== 'granted') return;
-    try { const reg = await navigator.serviceWorker?.getRegistration(); reg?.showNotification(title, { body, tag, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', data: { chat: tag } }); } catch {}
+    if (!appHidden()) return;
+    if (isNative) { nativeNotify(tag, title, body); return; }
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    try { const reg = await navigator.serviceWorker?.getRegistration(); reg?.showNotification(title, { body, tag, icon: 'icons/icon-192.png', badge: 'icons/favicon-32.png', data: { chat: tag } }); } catch {}
   }
   blip() {
-    if (document.hidden) return;
+    if (appHidden()) return;
     try {
       const ctx = this.actx || (this.actx = new (window.AudioContext || window.webkitAudioContext)());
       const o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime;
@@ -672,41 +712,154 @@ class App {
   }
 
   // ---------------------------------------------------------------- SHELL
+  // Desktop (> 768 px) keeps the two-pane layout with the old header.
+  // Phones (≤ 768 px) get a WhatsApp-style header (⋯, camera pill, +, big
+  // title, rounded search) and a floating liquid-glass tab bar.
   renderShell() {
-    this.searchIn = h('input', { class: 'search', type: 'search', placeholder: 'Search chats', 'aria-label': 'Search chats', oninput: () => this.renderChatList() });
+    this.tab = this.tab || 'chats';
+    this.filter = this.filter || 'all';
+    this.showArchived = false;
+    this.searchIn = h('input', { class: 'search', type: 'search', placeholder: t('Search'), 'aria-label': t('Search chats'), oninput: () => this.renderChatList() });
     this.listEl = h('div', { class: 'chat-list', role: 'list' });
-    this.offlineEl = h('div', { class: 'offline-bar', hidden: true }, icon('wifiOff', 16), ' Offline — messages will send when you reconnect');
-    this.meAv = h('button', { class: 'me-btn', type: 'button', 'aria-label': 'Settings', onclick: () => this.openSettings() }, avatar(this.myName(), this.avatarUrl(this.profile), 38));
+    this.offlineEl = h('div', { class: 'offline-bar', hidden: true }, icon('wifiOff', 16), ' ', t('Offline — messages will send when you reconnect'));
+    this.meAv = h('button', { class: 'me-btn', type: 'button', 'aria-label': t('Settings'), onclick: () => this.openSettings() }, avatar(this.myName(), this.avatarUrl(this.profile), 38));
+    const wordmark = h('h1', { class: 'wordmark' }, h('span', { class: 'wm-logo', 'aria-hidden': 'true' }), CONFIG.APP_NAME);
+    const themeBtn = iconBtn(document.documentElement.dataset.theme === 'light' ? 'moon' : 'sun', t('Light / dark'), (e) => { this.toggleTheme(); e.currentTarget.replaceChildren(icon(document.documentElement.dataset.theme === 'light' ? 'moon' : 'sun')); });
+    const desktopHead = h('header', { class: 'list-head' }, this.meAv, wordmark, h('div', { class: 'grow' }),
+      iconBtn('dots', t('More'), (e) => this.moreMenu(e.currentTarget)), themeBtn, iconBtn('settings', t('Settings'), () => this.openSettings()));
+    this.mTitle = h('h1', { class: 'm-title' }, t('Chats'));
+    const mHead = h('header', { class: 'm-head' },
+      h('div', { class: 'm-top' },
+        h('button', { class: 'm-round lg-glass', type: 'button', 'aria-label': t('More'), onclick: (e) => this.moreMenu(e.currentTarget) }, icon('dots', 22)),
+        h('div', { class: 'grow' }),
+        h('div', { class: 'm-pill lg-glass' },
+          h('button', { type: 'button', 'aria-label': t('Camera'), onclick: () => this.cameraShot() }, icon('camera', 23))),
+        h('button', { class: 'm-round m-plus', type: 'button', 'aria-label': t('New chat'), onclick: () => this.newChat() }, icon('plus', 24))),
+      this.mTitle);
+    this.bindTitleGesture(this.mTitle); this.bindTitleGesture(wordmark);
+    this.searchWrap = h('div', { class: 'search-wrap' }, icon('search', 18), this.searchIn);
+    this.chipsEl = h('div', { class: 'chips', role: 'tablist' });
+    this.tabBody = h('div', { class: 'tab-body' });
     const listPane = h('aside', { class: 'pane-list glass' },
-      h('header', { class: 'list-head' }, this.meAv, h('h1', { class: 'wordmark' }, CONFIG.APP_NAME), h('div', { class: 'grow' }),
-        iconBtn(document.documentElement.dataset.theme === 'light' ? 'moon' : 'sun', 'Toggle theme', (e) => {
-          const t = applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'); localStorage.setItem(THEME_KEY, t);
-          e.currentTarget.replaceChildren(icon(t === 'light' ? 'moon' : 'sun')); haptic();
-        }),
-        iconBtn('settings', 'Settings', () => this.openSettings())),
-      h('div', { class: 'search-wrap' }, icon('search', 18), this.searchIn),
-      this.offlineEl, this.listEl,
-      h('button', { class: 'fab', type: 'button', 'aria-label': 'New chat', onclick: () => this.newChat() }, icon('plus', 26)));
+      desktopHead, mHead, this.searchWrap, this.chipsEl, this.offlineEl, this.listEl, this.tabBody,
+      h('button', { class: 'fab', type: 'button', 'aria-label': t('New chat'), onclick: () => this.newChat() }, icon('plus', 26)));
     this.chatPane = h('main', { class: 'pane-chat' }, this.emptyState());
-    this.shell = h('div', { class: 'shell' }, listPane, this.chatPane);
+    this.tabbar = h('nav', { class: 'tabbar', 'aria-label': t('Sections') });
+    this.shell = h('div', { class: 'shell', dataset: { tab: this.tab } }, listPane, this.chatPane, this.tabbar);
     root.replaceChildren(this.shell);
+    this.bindListGestures();
+    this.renderTabbar();
+    if (this.tab !== 'chats') this.renderTabBody();
     if (!this.onPop) {
       this.onPop = () => { if (this.view && !history.state?.chat) this.closeChat(true); };
       addEventListener('popstate', this.onPop);
     }
   }
 
+  toggleTheme() {
+    const tm = applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+    localStorage.setItem(THEME_KEY, tm); haptic();
+    return tm;
+  }
+
   emptyState() {
-    return h('div', { class: 'empty' }, h('div', { class: 'empty-orb' }, icon('chat', 46)),
-      h('h2', null, 'Say hello'), h('p', { class: 'muted' }, 'Pick a chat, or start a new one with the + button.'),
-      h('p', { class: 'small muted' }, icon('lock', 13), ' Your messages are end-to-end encrypted'));
+    return h('div', { class: 'empty' }, h('div', { class: 'empty-orb' }, h('div', { class: 'logo-orb big' })),
+      h('h2', null, t('Say hello')), h('p', { class: 'muted' }, t('Pick a chat, or start a new one with the + button.')),
+      h('p', { class: 'small muted' }, icon('lock', 13), ' ', t('Your messages are end-to-end encrypted')));
   }
 
   setOffline(off) { if (this.offlineEl) this.offlineEl.hidden = !off; document.body.classList.toggle('is-offline', !!off); }
 
+  // ---------------------------------------------------------------- tabs (mobile)
+  showTab(tab) {
+    if (tab === this.tab && tab === 'chats') { this.listEl.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+    this.tab = tab; this.shell.dataset.tab = tab;
+    this.mTitle.textContent = { chats: t('Chats'), updates: t('Updates'), calls: t('Calls'), you: t('You') }[tab];
+    if (tab === 'calls') { localStorage.setItem('hush.callsSeen', String(Date.now())); }
+    if (tab !== 'chats') this.renderTabBody();
+    this.renderTabbar();
+  }
+
+  renderTabbar() {
+    if (!this.tabbar) return;
+    const unread = this.visibleChats().filter((c) => !this.prefs.isArchived(c.id) && !this.prefs.isMuted(c.id) && (c.unread || this.prefs.get(c.id).marked_unread)).length;
+    const tab = (id, ic, label, badge) => h('button', { class: 'tab' + (this.tab === id ? ' active' : ''), type: 'button', role: 'tab', 'aria-selected': String(this.tab === id), onclick: () => { haptic(4); this.showTab(id); } },
+      h('span', { class: 'tab-ic' }, typeof ic === 'string' ? icon(ic, 25) : ic, badge ? h('span', { class: 'tbadge' }, badge > 99 ? '99+' : String(badge)) : null),
+      h('span', { class: 'tab-label' }, label));
+    this.tabbar.replaceChildren(
+      tab('updates', 'updates', t('Updates'), this.officialUnread()),
+      tab('calls', 'phone', t('Calls'), this.missedCalls()),
+      tab('chats', 'chat', t('Chats'), unread),
+      tab('you', avatar(this.myName(), this.avatarUrl(this.profile), 27, 'tab-av'), t('You')));
+  }
+
+  renderTabBody() {
+    const b = this.tabBody; if (!b) return;
+    if (this.tab === 'updates') {
+      const list = this.announcements;
+      b.replaceChildren(h('div', { class: 'tab-sec' },
+        h('h3', { class: 'sec-h' }, t('Announcements')),
+        list.length ? list.map((a) => h('button', { class: 'upd-card' + (a.is_read ? '' : ' unread'), type: 'button', onclick: () => this.openChat(OFFICIAL_ID) },
+          officialAvatar(44),
+          h('div', { class: 'grow' }, h('div', { class: 'ci-top' }, h('b', { class: 'ci-name' }, officialName(), ' ', verifiedBadge(14)), h('time', { class: 'ci-time' }, fmtListTime(a.created_at))),
+            h('div', { class: 'upd-title' }, a.title), h('div', { class: 'upd-body' }, a.body)))) :
+          h('p', { class: 'muted pad center' }, t('No updates yet.'))));
+      if (this.officialUnread()) this.markAnnouncementsRead();
+    } else if (this.tab === 'calls') {
+      const log = this.callLog();
+      b.replaceChildren(h('div', { class: 'tab-sec' },
+        h('h3', { class: 'sec-h' }, t('Recent')),
+        log.length ? log.map((c) => {
+          const missed = c.result === 'missed' || c.result === 'declined-in';
+          return h('div', { class: 'call-row' },
+            avatar(this.nameOf(c.peer), this.avatarUrl(this.profiles.get(c.peer)), 46),
+            h('div', { class: 'grow' }, h('b', { class: missed ? 'missed' : '' }, this.nameOf(c.peer)),
+              h('small', { class: 'muted block' }, icon(c.out ? 'callOut' : 'callIn', 13), ' ', c.out ? t('Outgoing') : missed ? t('Missed') : t('Incoming'), c.dur ? ' · ' + fmtDur(c.dur) : '', ' · ', fmtListTime(c.at))),
+            iconBtn(c.video ? 'video' : 'phone', t('Call'), () => this.calls?.start(c.peer, !!c.video)));
+        }) : h('p', { class: 'muted pad center' }, t('No calls yet. Start one from a chat.'))));
+    } else if (this.tab === 'you') {
+      b.replaceChildren(this.settingsContent(null));
+    }
+  }
+
+  callLog() { try { return JSON.parse(localStorage.getItem('hush.calls.' + this.me.id) || '[]'); } catch { return []; } }
+  missedCalls() {
+    const seen = +(localStorage.getItem('hush.callsSeen') || 0);
+    return this.callLog().filter((c) => c.result === 'missed' && c.at > seen).length;
+  }
+
+  moreMenu(anchor) {
+    const archivedN = this.visibleChats().filter((c) => this.prefs.isArchived(c.id)).length;
+    popMenu([
+      ['users', t('New group'), () => this.newGroup()],
+      ['archive', archivedN ? t('Archived ({n})', { n: archivedN }) : t('Archived'), () => { this.showTab('chats'); this.showArchived = true; this.renderChatList(); }],
+      ['star', t('Starred messages'), () => this.showStarred()],
+      [document.documentElement.dataset.theme === 'light' ? 'moon' : 'sun', document.documentElement.dataset.theme === 'light' ? t('Dark mode') : t('Light mode'), () => this.toggleTheme()],
+      ['settings', t('Settings'), () => this.openSettings()],
+    ], { anchor });
+  }
+
+  /** Camera pill: take a photo, then pick the chat to send it to. */
+  cameraShot() {
+    const inp = h('input', { type: 'file', accept: 'image/*,video/*', capture: 'environment', hidden: true });
+    inp.onchange = () => {
+      const f = inp.files[0]; inp.remove(); if (!f) return;
+      this.pickChat(t('Send to…'), async (cid) => { await this.openChat(cid); this.view?.previewFiles?.([f]); });
+    };
+    document.body.append(inp); inp.click();
+  }
+
+  pickChat(title, fn) {
+    const s = sheet(h('div', { class: 'dialog' }, h('h3', null, title),
+      h('div', { class: 'list pick' }, this.visibleChats().map((c) => h('button', { class: 'list-item', type: 'button', onclick: () => { s.close(); fn(c.id); } },
+        c.is_group ? h('div', { class: 'avatar group-av', style: { width: '38px', height: '38px' } }, icon('users', 18)) : avatar(this.chatName(c), this.avatarUrl(this.profiles.get(c.peer_id)), 38),
+        h('div', { class: 'grow' }, this.chatName(c)))))));
+  }
+
+  // ---------------------------------------------------------------- chat list
   async loadChats() {
     const { data, error } = await this.sb.rpc('my_chats');
-    if (error) { console.warn(error); if (!this.chats.size) this.listEl?.replaceChildren(h('p', { class: 'muted pad' }, 'Could not load chats.')); return; }
+    if (error) { console.warn(error); if (!this.chats.size) this.listEl?.replaceChildren(h('p', { class: 'muted pad' }, t('Could not load chats.'))); return; }
     const peers = data.filter((c) => c.peer_id && !this.profiles.has(c.peer_id)).map((c) => c.peer_id);
     if (peers.length) {
       const { data: ps } = await this.sb.from('profiles').select('id,username,display_name,about,avatar_path,current_key_id,last_seen').in('id', peers);
@@ -715,11 +868,17 @@ class App {
     const senders = data.map((c) => c.last_msg?.sender_id).filter((u) => u && !this.profiles.has(u));
     if (senders.length) { const { data: ps } = await this.sb.from('profiles').select('id,username,display_name,avatar_path,current_key_id').in('id', [...new Set(senders)]); for (const p of ps || []) this.profiles.set(p.id, p); }
     await this.prefetchKeys(data.map((c) => c.last_msg?.sender_kid));
+    // read ticks for my own last messages
+    const mineIds = data.filter((c) => c.last_msg && c.last_msg.sender_id === this.me.id && !c.last_msg.deleted_at).map((c) => c.last_msg.id);
+    const rcs = mineIds.length ? await this.inChunks('receipts', 'message_id', mineIds).catch(() => []) : [];
     const next = new Map();
     for (const c of data) {
       const prev = this.chats.get(c.chat_id);
       const chat = { id: c.chat_id, is_group: c.is_group, title: c.title, last_message_at: c.last_message_at, unread: c.unread, peer_id: c.peer_id, member_count: c.member_count, last: c.last_msg, el: prev?.el };
-      if (c.last_msg) { const d = await this.decrypt(c.last_msg); chat.lastPayload = d.payload; chat.lastErr = d.err; }
+      if (c.last_msg) {
+        const d = await this.decrypt(c.last_msg); chat.lastPayload = d.payload; chat.lastErr = d.err;
+        if (c.last_msg.sender_id === this.me.id) { chat.rc = new Map(rcs.filter((r) => r.message_id === c.last_msg.id).map((r) => [r.user_id, r])); chat.lastTick = this.tickOf(chat); }
+      }
       if (this.view?.chat.id === chat.id) { chat.unread = 0; Object.assign(this.view.chat, { member_count: chat.member_count, title: chat.title }); }
       next.set(chat.id, chat);
     }
@@ -731,37 +890,65 @@ class App {
   bumpChat(chatId, row, payload, err) {
     const c = this.chats.get(chatId); if (!c) return;
     c.last = row; c.lastPayload = payload; c.lastErr = err; c.last_message_at = row.created_at;
+    if (row.sender_id === this.me.id) c.rc = new Map();
     this.renderChatList();
     this.updateTitle();
   }
 
   updateTitle() {
-    const n = [...this.chats.values()].reduce((s, c) => s + (c.unread || 0), 0) + this.officialUnread();
+    const n = this.visibleChats().filter((c) => !this.prefs?.isMuted(c.id)).reduce((s, c) => s + (c.unread || 0), 0) + this.officialUnread();
     document.title = n ? `(${n}) ${CONFIG.APP_NAME}` : CONFIG.APP_NAME;
     navigator.setAppBadge?.(n).catch?.(() => {});
+    this.renderTabbar();
+  }
+
+  /** Chats shown in the normal list (not hidden, not deleted-for-me). */
+  visibleChats() {
+    const P = this.prefs;
+    return [...this.chats.values()].filter((c) => !P || (!P.isHidden(c.id) && !P.isDeleted(c)));
   }
 
   renderChatList() {
     if (!this.listEl) return;
+    const P = this.prefs;
     const q = (this.searchIn?.value || '').trim().toLowerCase();
-    const list = [...this.chats.values()].sort((a, b) => new Date(b.last_message_at) - new Date(a.last_message_at))
-      .filter((c) => !q || this.chatName(c).toLowerCase().includes(q) || (this.profiles.get(c.peer_id)?.username || '').includes(q));
-    const offMatch = this.announcements.length && (!q || officialName().toLowerCase().includes(q));
-    const banner = this.bannerNode();
-    if (!list.length && !offMatch) {
-      this.listEl.replaceChildren(...(banner ? [banner] : []), h('div', { class: 'list-empty' }, q ? h('p', { class: 'muted' }, 'No chats match.') : [
-        h('div', { class: 'empty-orb small' }, icon('users', 30)), h('p', null, 'No chats yet'),
-        h('button', { class: 'btn primary', onclick: () => this.newChat() }, icon('plus', 18), ' Start a chat')]));
+    const all = this.visibleChats();
+    const archived = all.filter((c) => P.isArchived(c.id));
+    const match = (c) => this.chatName(c).toLowerCase().includes(q) || (this.profiles.get(c.peer_id)?.username || '').includes(q) || (c.lastPayload?.t || '').toLowerCase().includes(q);
+    let list = q ? all.filter(match) : this.showArchived ? archived : all.filter((c) => !P.isArchived(c.id));
+    if (this.filter === 'unread') list = list.filter((c) => c.unread || P.get(c.id).marked_unread);
+    else if (this.filter === 'groups') list = list.filter((c) => c.is_group);
+    const pin = (c) => P.get(c.id).pinned_at;
+    list.sort((a, b) => (pin(b) ? 1 : 0) - (pin(a) ? 1 : 0) || (pin(a) && pin(b) ? new Date(pin(b)) - new Date(pin(a)) : 0) || new Date(b.last_message_at) - new Date(a.last_message_at));
+    this.renderChips();
+    const showOfficial = !this.showArchived && this.filter !== 'groups' && this.announcements.length && (!q || officialName().toLowerCase().includes(q)) && (this.filter !== 'unread' || this.officialUnread());
+    const banner = this.showArchived ? null : this.bannerNode();
+    const head = [];
+    if (banner) head.push(banner);
+    if (this.showArchived) head.push(h('button', { class: 'arch-row back', type: 'button', onclick: () => { this.showArchived = false; this.renderChatList(); } }, icon('back', 20), h('b', null, t('Archived'))));
+    else if (!q && archived.length && this.filter === 'all') {
+      const un = archived.filter((c) => c.unread).length;
+      head.push(h('button', { class: 'arch-row', type: 'button', onclick: () => { this.showArchived = true; this.renderChatList(); } }, icon('archive', 20), h('span', { class: 'grow' }, t('Archived')), un ? h('small', { class: 'muted' }, String(un)) : null));
+    }
+    if (!list.length && !showOfficial) {
+      this.listEl.replaceChildren(...head, h('div', { class: 'list-empty' }, q || this.filter !== 'all' || this.showArchived ? h('p', { class: 'muted' }, t('No chats match.')) : [
+        h('div', { class: 'empty-orb small' }, icon('users', 30)), h('p', null, t('No chats yet')),
+        h('button', { class: 'btn primary', onclick: () => this.newChat() }, icon('plus', 18), ' ', t('Start a chat'))]));
       return;
     }
     const nodes = list.map((c) => this.chatItem(c));
-    if (offMatch) {
+    if (showOfficial) {
       const last = this.announcements[0];
-      const i = nodes.findIndex((_, k) => new Date(list[k].last_message_at) < new Date(last.created_at));
+      const i = nodes.findIndex((_, k) => !pin(list[k]) && new Date(list[k].last_message_at) < new Date(last.created_at));
       nodes.splice(i < 0 ? nodes.length : i, 0, this.officialItem());
     }
-    if (banner) nodes.unshift(banner);
-    this.listEl.replaceChildren(...nodes);
+    this.listEl.replaceChildren(...head, ...nodes);
+  }
+
+  renderChips() {
+    if (!this.chipsEl) return;
+    const chip = (id, label) => h('button', { class: 'chip-btn' + (this.filter === id ? ' on' : ''), type: 'button', role: 'tab', 'aria-selected': String(this.filter === id), onclick: () => { this.filter = id; this.renderChatList(); } }, label);
+    this.chipsEl.replaceChildren(chip('all', t('All')), chip('unread', t('Unread')), chip('groups', t('Groups')));
   }
 
   bannerNode() {
@@ -782,32 +969,294 @@ class App {
 
   renderChatItem(c) { const old = c.el; const n = this.chatItem(c); if (old?.isConnected) old.replaceWith(n); }
 
+  chatPreview(c) {
+    const last = c.last;
+    const cleared = this.prefs?.clearedAt(c.id);
+    if (!last || (cleared && new Date(last.created_at) <= new Date(cleared))) return '';
+    let preview;
+    if (last.deleted_at) preview = '🚫 ' + t('This message was deleted');
+    else if (c.lastErr) preview = '🔒 ' + t('Encrypted message');
+    else preview = (c.lastPayload?.t || (c.lastPayload?.m?.name && last.kind === 'doc' ? '📄 ' + c.lastPayload.m.name : mediaLabel(last.kind)));
+    if (c.is_group && last.sender_id) preview = `${last.sender_id === this.me.id ? t('You') : this.nameOf(last.sender_id).split(' ')[0]}: ${preview}`;
+    return preview;
+  }
+
   chatItem(c) {
     const name = this.chatName(c);
     const last = c.last;
-    let preview = 'No messages yet';
-    if (last) {
-      if (last.deleted_at) preview = '🚫 This message was deleted';
-      else if (c.lastErr) preview = '🔒 Encrypted message';
-      else preview = (c.lastPayload?.t || mediaLabel(last.kind));
-      if (c.is_group && last.sender_id) preview = `${last.sender_id === this.me.id ? 'You' : this.nameOf(last.sender_id).split(' ')[0]}: ${preview}`;
-    }
-    const mineLast = last && last.sender_id === this.me.id && !last.deleted_at;
-    const el = h('button', { class: 'chat-item' + (this.view?.chat.id === c.id ? ' active' : '') + (c.unread ? ' has-unread' : ''), type: 'button', role: 'listitem', onclick: () => this.openChat(c.id) },
+    const pf = this.prefs?.get(c.id) || {};
+    const muted = this.prefs?.isMuted(c.id);
+    const preview = this.chatPreview(c);
+    const mineLast = preview && last && last.sender_id === this.me.id && !last.deleted_at;
+    const tick = mineLast ? (c.lastTick === 'read' ? icon('checks', 15, 'ci-tick read') : c.lastTick === 'delivered' ? icon('checks', 15, 'ci-tick') : icon('check', 14, 'ci-tick')) : null;
+    const unread = c.unread || pf.marked_unread;
+    const el = h('button', { class: 'chat-item' + (this.view?.chat.id === c.id ? ' active' : '') + (unread ? ' has-unread' : '') + (muted ? ' muted-chat' : ''), type: 'button', role: 'listitem', dataset: { chat: c.id }, onclick: () => this.openChat(c.id) },
       c.is_group ? h('div', { class: 'avatar group-av' }, icon('users', 22)) : avatar(name, this.avatarUrl(this.profiles.get(c.peer_id)), 50),
       h('div', { class: 'ci-body' },
         h('div', { class: 'ci-top' }, h('span', { class: 'ci-name' }, name), h('time', { class: 'ci-time' }, last ? fmtListTime(last.created_at) : '')),
         h('div', { class: 'ci-bottom' },
-          mineLast ? icon('check', 14, 'ci-tick') : null,
-          h('span', { class: 'ci-preview' }, preview),
-          c.unread ? h('span', { class: 'badge-count', 'aria-label': c.unread + ' unread' }, c.unread > 99 ? '99+' : c.unread) : null)));
+          tick,
+          h('span', { class: 'ci-preview' }, preview || (last ? '' : t('No messages yet'))),
+          muted ? icon('bellOff', 15, 'ci-flag') : null,
+          pf.pinned_at ? icon('pin', 15, 'ci-flag') : null,
+          c.unread ? h('span', { class: 'badge-count', 'aria-label': t('{n} unread', { n: c.unread }) }, c.unread > 99 ? '99+' : c.unread) : pf.marked_unread ? h('span', { class: 'badge-count dot', 'aria-label': t('Marked unread') }) : null)));
     c.el = el;
     return el;
+  }
+
+  // ---------------------------------------------------------------- list gestures, chat actions
+  bindListGestures() {
+    onLongPress(this.listEl, '.chat-item[data-chat]', (el, x, y) => { const c = this.chats.get(el.dataset.chat); if (c) this.chatActions(c, el, x, y); });
+    // Secret way into hidden chats: pull the list down from the top, then press
+    // and hold the "Chats" title (desktop: scroll up at the top, then hold the logo).
+    let y0 = null;
+    this.listEl.addEventListener('touchstart', (e) => { y0 = this.listEl.scrollTop <= 0 ? e.touches[0].clientY : null; }, { passive: true });
+    this.listEl.addEventListener('touchmove', (e) => {
+      if (y0 == null) return;
+      const dy = e.touches[0].clientY - y0;
+      if (dy > 0) this.listEl.style.transform = `translateY(${Math.min(60, dy * 0.35)}px)`;
+      if (dy > 90) this.hiddenArmed = Date.now() + 8000;
+    }, { passive: true });
+    const end = () => { y0 = null; this.listEl.style.transform = ''; };
+    this.listEl.addEventListener('touchend', end); this.listEl.addEventListener('touchcancel', end);
+    let acc = 0;
+    this.listEl.addEventListener('wheel', (e) => {
+      if (this.listEl.scrollTop > 0 || e.deltaY >= 0) { acc = 0; return; }
+      acc += -e.deltaY; if (acc > 300) { this.hiddenArmed = Date.now() + 8000; acc = 0; }
+    }, { passive: true });
+  }
+
+  bindTitleGesture(el) {
+    let tm = null;
+    el.addEventListener('pointerdown', () => { tm = setTimeout(() => { tm = null; if (Date.now() < (this.hiddenArmed || 0)) { this.hiddenArmed = 0; haptic([8, 30, 8]); this.unlockHidden(); } }, 650); });
+    const stop = () => { clearTimeout(tm); tm = null; };
+    el.addEventListener('pointerup', stop); el.addEventListener('pointerleave', stop); el.addEventListener('pointercancel', stop);
+    el.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
+
+  chatActions(c, anchor, x, y) {
+    const P = this.prefs, pf = P.get(c.id);
+    const hidden = P.isHidden(c.id);
+    const unread = c.unread || pf.marked_unread;
+    const blocked = !c.is_group && P.isBlocked(c.peer_id);
+    popMenu([
+      ['pin', pf.pinned_at ? t('Unpin') : t('Pin'), () => this.togglePin(c)],
+      ['bellOff', P.isMuted(c.id) ? t('Unmute') : t('Mute'), () => this.muteChat(c)],
+      ['unread', unread ? t('Mark as read') : t('Mark as unread'), () => this.toggleUnread(c)],
+      ['archive', pf.archived ? t('Unarchive') : t('Archive'), () => this.setPref(c, { archived: !pf.archived }, pf.archived ? t('Chat unarchived') : t('Chat archived'))],
+      ['eyeOff', hidden ? t('Unhide chat') : t('Hide chat'), () => (hidden ? this.setPref(c, { hidden: false }, t('Chat is visible again')) : this.hideChat(c))],
+      !c.is_group && ['user', t('View profile'), () => this.openProfile(c.peer_id, c.id)],
+      c.is_group && ['users', t('Group info'), async () => { await this.openChat(c.id); this.view?.showMembers(); }],
+      !c.is_group && ['ban', blocked ? t('Unblock') : t('Block'), () => this.toggleBlock(c.peer_id)],
+      ['x', t('Clear chat'), () => this.clearChat(c), 'danger'],
+      ['trash', t('Delete chat'), () => this.deleteChat(c), 'danger'],
+    ], { anchor, x, y, header: h('div', { class: 'menu-head' }, this.chatName(c)) });
+  }
+
+  async setPref(c, patch, msg) {
+    await this.prefs.set(c.id, patch);
+    this.renderChatList(); this.updateTitle();
+    if (msg) toast(msg);
+  }
+  async togglePin(c) {
+    const pf = this.prefs.get(c.id);
+    if (!pf.pinned_at && [...this.prefs.map.values()].filter((v) => v.pinned_at).length >= 3) return toast(t('You can only pin up to 3 chats'));
+    await this.setPref(c, { pinned_at: pf.pinned_at ? null : new Date().toISOString() });
+  }
+  muteChat(c) {
+    if (this.prefs.isMuted(c.id)) return this.setPref(c, { muted_until: null }, t('Notifications on'));
+    const until = (ms) => new Date(Date.now() + ms).toISOString();
+    popMenu([
+      ['clock', t('8 hours'), () => this.setPref(c, { muted_until: until(8 * 3600e3) }, t('Muted'))],
+      ['clock', t('1 week'), () => this.setPref(c, { muted_until: until(7 * 864e5) }, t('Muted'))],
+      ['bellOff', t('Always'), () => this.setPref(c, { muted_until: '9999-12-31T00:00:00Z' }, t('Muted'))],
+    ], { header: h('div', { class: 'menu-head' }, t('Mute notifications for…')) });
+  }
+  async toggleUnread(c) {
+    if (c.unread || this.prefs.get(c.id).marked_unread) { c.unread = 0; await this.setPref(c, { marked_unread: false }); this.sb.rpc('mark_read', { p_chat: c.id }); }
+    else await this.setPref(c, { marked_unread: true });
+  }
+  async clearChat(c) {
+    const ok = await confirmDialog({ title: t('Clear this chat?'), text: t('Messages are removed from this chat on your devices. Other people still have them.'), ok: t('Clear chat'), danger: true });
+    if (!ok) return;
+    await this.setPref(c, { cleared_at: new Date().toISOString() }, t('Chat cleared'));
+    if (this.view?.chat.id === c.id) this.openChat(c.id, false);
+  }
+  async deleteChat(c) {
+    const ok = await confirmDialog({ title: t('Delete this chat?'), text: t('The chat and its messages are removed from your list. It comes back if a new message arrives.'), ok: t('Delete chat'), danger: true });
+    if (!ok) return;
+    const now = new Date().toISOString();
+    if (this.view?.chat.id === c.id) this.closeChat();
+    await this.setPref(c, { deleted_at: now, cleared_at: now, pinned_at: null, archived: false, marked_unread: false }, t('Chat deleted'));
+  }
+  async toggleBlock(uid) {
+    const was = this.prefs.isBlocked(uid);
+    if (!was) {
+      const ok = await confirmDialog({ title: t('Block {name}?', { name: this.nameOf(uid) }), text: t('Blocked contacts cannot call you or send you messages, and you cannot message them.'), ok: t('Block'), danger: true });
+      if (!ok) return false;
+    }
+    const r = await this.prefs.block(uid, !was);
+    toast(!was ? t('{name} is blocked', { name: this.nameOf(uid) }) : t('{name} is unblocked', { name: this.nameOf(uid) }));
+    if (r?.local) toast(t('Blocking works on this device only until the database update is installed'), 4500);
+    this.view?.refreshBlocked?.();
+    this.renderChatList();
+    return true;
+  }
+  async report(uid, chatId) {
+    const reason = await confirmDialog({ title: t('Report {name}?', { name: this.nameOf(uid) }), text: t('The Vayro team gets the name and your reason. Your messages stay encrypted and are not sent.'), ok: t('Report'), danger: true, input: { placeholder: t('Reason (optional)'), label: t('Reason') } });
+    if (reason === false) return;
+    const { error } = await this.sb.from('reports').insert({ reporter: this.me.id, reported: uid, chat_id: chatId || null, reason: String(reason || '').slice(0, 1000) });
+    if (error) { location.href = `mailto:${CONFIG.GRIEVANCE_EMAIL}?subject=${encodeURIComponent('Report @' + (this.profiles.get(uid)?.username || uid))}&body=${encodeURIComponent(String(reason || ''))}`; return; }
+    toast(t('Thanks — report sent'));
+    if (!this.prefs.isBlocked(uid)) this.toggleBlock(uid);
+  }
+
+  // ---------------------------------------------------------------- hidden chats
+  async hideChat(c) {
+    if (!this.prefs.lock) { const ok = await this.setupLock(true); if (!ok) return; }
+    await this.setPref(c, { hidden: true, pinned_at: null });
+    if (this.view?.chat.id === c.id) this.closeChat();
+    toast(t('Chat hidden. To open hidden chats: pull the chat list down, then press and hold the “Chats” title.'), 6000);
+  }
+
+  /** Create or change the hidden-chats PIN / password. Resolves true when saved. */
+  setupLock(first = false) {
+    return new Promise((resolve) => {
+      let kind = this.prefs.lock?.kind || 'pin', done = false;
+      const a = h('input', { class: 'field', type: 'password', autocomplete: 'new-password' });
+      const b = h('input', { class: 'field', type: 'password', autocomplete: 'new-password' });
+      const msg = h('p', { class: 'auth-msg', role: 'alert' });
+      const seg = h('div', { class: 'seg small' });
+      const setKind = (k) => {
+        kind = k;
+        seg.replaceChildren(...[['pin', t('PIN')], ['password', t('Password')]].map(([id, label]) => h('button', { type: 'button', 'aria-selected': String(id === kind), onclick: () => setKind(id) }, label)));
+        a.inputMode = b.inputMode = k === 'pin' ? 'numeric' : 'text';
+        a.placeholder = k === 'pin' ? t('New PIN (4–8 digits)') : t('New password (at least 6 characters)');
+        b.placeholder = t('Repeat it');
+      };
+      setKind(kind);
+      const save = h('button', { class: 'btn primary', type: 'button', onclick: async () => {
+        const v = a.value;
+        if (kind === 'pin' ? !/^\d{4,8}$/.test(v) : v.length < 6) { msg.textContent = kind === 'pin' ? t('Use 4 to 8 digits.') : t('Use at least 6 characters.'); return; }
+        if (v !== b.value) { msg.textContent = t('The two entries do not match.'); return; }
+        save.disabled = true;
+        await this.prefs.setSecret(v, kind);
+        this.prefs.unlocked = true; done = true; s.close(); toast(t('Hidden chats lock saved')); resolve(true);
+      } }, t('Save'));
+      const s = sheet(h('div', { class: 'dialog' }, h('div', { class: 'shield-hero' }, icon('lock', 34)),
+        h('h3', null, first ? t('Lock your hidden chats') : t('Change hidden chats lock')),
+        h('p', { class: 'muted' }, t('Hidden chats disappear from your chat list. You will need this PIN or password to open them on any device.')),
+        seg, a, b, msg, h('div', { class: 'row-end' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => s.close() }, t('Cancel')), save)),
+      { onClose: () => { if (!done) resolve(false); } });
+    });
+  }
+
+  unlockHidden(then) {
+    if (!this.prefs.lock) { return this.openHidden(); }
+    if (this.prefs.unlocked) { return then ? then() : this.openHidden(); }
+    const pin = this.prefs.lock.kind === 'pin';
+    const inp = h('input', { class: 'field otp', type: 'password', inputmode: pin ? 'numeric' : 'text', autocomplete: 'off', placeholder: pin ? '••••' : t('Password'), 'aria-label': pin ? t('PIN') : t('Password') });
+    const msg = h('p', { class: 'auth-msg', role: 'alert' });
+    const go = async () => {
+      if (Date.now() < (this.lockWait || 0)) { msg.textContent = t('Too many tries. Wait a moment.'); return; }
+      if (await this.prefs.check(inp.value)) { this.prefs.unlocked = true; this.badTries = 0; s.close(); then ? then() : this.openHidden(); return; }
+      this.badTries = (this.badTries || 0) + 1;
+      if (this.badTries >= 5) { this.lockWait = Date.now() + 30000; this.badTries = 0; }
+      inp.value = ''; inp.classList.add('shake'); haptic([10, 40, 10]); setTimeout(() => inp.classList.remove('shake'), 400);
+      msg.textContent = t('Wrong PIN or password');
+    };
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+    const s = sheet(h('div', { class: 'dialog' }, h('div', { class: 'shield-hero' }, icon('lock', 34)), h('h3', null, t('Hidden chats')),
+      inp, msg, h('div', { class: 'row-end' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => s.close() }, t('Cancel')), h('button', { class: 'btn primary', type: 'button', onclick: go }, t('Unlock')))));
+  }
+
+  openHidden() {
+    const list = [...this.chats.values()].filter((c) => this.prefs.isHidden(c.id)).sort((a, b) => new Date(b.last_message_at) - new Date(a.last_message_at));
+    const s = sheet(h('div', { class: 'dialog' }, h('h3', null, icon('eyeOff', 18), ' ', t('Hidden chats')),
+      list.length ? h('div', { class: 'list' }, list.map((c) => h('div', { class: 'list-item' },
+        h('button', { class: 'grow hid-open', type: 'button', onclick: () => { s.close(); this.openChat(c.id); } },
+          c.is_group ? h('div', { class: 'avatar group-av', style: { width: '42px', height: '42px' } }, icon('users', 20)) : avatar(this.chatName(c), this.avatarUrl(this.profiles.get(c.peer_id)), 42),
+          h('div', { class: 'grow' }, h('b', null, this.chatName(c)), h('small', { class: 'muted block ellip' }, this.chatPreview(c))),
+          c.unread ? h('span', { class: 'badge-count' }, c.unread) : null),
+        iconBtn('eye', t('Unhide chat'), async () => { await this.setPref(c, { hidden: false }, t('Chat is visible again')); s.close(); this.openHidden(); })))) :
+        h('p', { class: 'muted' }, t('No hidden chats. Press and hold a chat in the list and choose “Hide chat”.')),
+      h('div', { class: 'row-end' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => { s.close(); this.setupLock(); } }, t('Change PIN / password')))));
+  }
+
+  openFromNotification(chat) {
+    const id = String(chat || '').replace(/^call:/, '');
+    if (!id) return;
+    if (id === OFFICIAL_ID) return this.openChat(OFFICIAL_ID);
+    if (this.prefs.isHidden(id)) return this.unlockHidden(() => this.openChat(id));
+    if (this.chats.has(id)) this.openChat(id);
+  }
+
+  // ---------------------------------------------------------------- profiles
+  async openProfile(uid, chatId) {
+    if (uid === this.me.id) return this.openSettings();
+    const { data: fresh } = await this.sb.from('profiles').select('id,username,display_name,about,avatar_path,current_key_id,last_seen').eq('id', uid).maybeSingle();
+    if (fresh) this.profiles.set(uid, { ...this.profiles.get(uid), ...fresh });
+    const p = this.profiles.get(uid) || { id: uid };
+    const c = chatId ? this.chats.get(chatId) : [...this.chats.values()].find((x) => !x.is_group && x.peer_id === uid);
+    const name = this.nameOf(uid);
+    const blocked = this.prefs.isBlocked(uid);
+    const online = this.view?.chat?.peer_id === uid && this.view.peerOnline;
+    const grid = h('div', { class: 'media-grid' }, h('p', { class: 'muted small' }, t('Loading…')));
+    const act = (ic, label, fn) => h('button', { class: 'prof-act', type: 'button', onclick: () => { s.close(); fn(); } }, icon(ic, 22), h('span', null, label));
+    const big = avatar(name, this.avatarUrl(p), 112, 'prof-av');
+    if (p.avatar_path) big.addEventListener('click', () => sheet(h('div', { class: 'lightbox-inner' }, h('img', { src: this.avatarUrl(p), alt: name })), { cls: 'lightbox' }));
+    const s = sheet(h('div', { class: 'profile' },
+      big,
+      h('h2', null, name),
+      h('p', { class: 'muted' }, '@' + (p.username || '')),
+      h('p', { class: 'small muted' }, online ? t('online') : fmtLastSeen(p.last_seen)),
+      h('div', { class: 'prof-acts' },
+        c ? act('chat', t('Message'), () => this.openChat(c.id)) : null,
+        !blocked ? act('phone', t('Voice'), () => this.calls?.start(uid, false)) : null,
+        !blocked ? act('video', t('Video'), () => this.calls?.start(uid, true)) : null),
+      h('div', { class: 'prof-card' }, h('small', { class: 'muted' }, t('About')), h('div', null, p.about || '—')),
+      c ? h('div', { class: 'prof-card' }, h('small', { class: 'muted' }, t('Media, links and docs')), grid) : null,
+      h('div', { class: 'menu-items big' },
+        c ? h('button', { type: 'button', onclick: () => { s.close(); if (this.view?.chat.id === c.id) this.view.showEncryption(); else this.openChat(c.id).then(() => this.view?.showEncryption()); } }, icon('shield', 18), h('span', null, t('Encryption & safety number'))) : null,
+        c ? h('button', { type: 'button', onclick: () => { s.close(); this.muteChat(c); } }, icon(this.prefs.isMuted(c.id) ? 'bell' : 'bellOff', 18), h('span', null, this.prefs.isMuted(c.id) ? t('Unmute') : t('Mute'))) : null,
+        c ? h('button', { type: 'button', class: 'danger', onclick: () => { s.close(); this.clearChat(c); } }, icon('x', 18), h('span', null, t('Clear chat'))) : null,
+        h('button', { type: 'button', class: 'danger', onclick: () => { s.close(); this.toggleBlock(uid); } }, icon('ban', 18), h('span', null, blocked ? t('Unblock {name}', { name }) : t('Block {name}', { name }))),
+        h('button', { type: 'button', class: 'danger', onclick: () => { s.close(); this.report(uid, c?.id); } }, icon('flag', 18), h('span', null, t('Report {name}', { name }))))), { cls: 'profile-sheet' });
+    if (c) this.loadSharedMedia(c, grid, s);
+  }
+
+  async loadSharedMedia(c, grid, s) {
+    let q = this.sb.from('messages').select('*').eq('chat_id', c.id).in('kind', ['image', 'video', 'doc', 'audio']).is('deleted_at', null);
+    const cleared = this.prefs.clearedAt(c.id); if (cleared) q = q.gt('created_at', cleared);
+    const { data, error } = await q.order('created_at', { ascending: false }).limit(60);
+    if (error || !data?.length) { grid.replaceChildren(h('p', { class: 'muted small' }, t('No media yet'))); return; }
+    const tiles = [];
+    for (const row of data) {
+      const d = await this.decrypt(row);
+      const m = d.payload?.m; if (!m) continue;
+      const msg = { row, payload: d.payload };
+      if (row.kind === 'image' || row.kind === 'video') {
+        tiles.push(h('button', { class: 'mg-tile', type: 'button', style: { backgroundImage: m.th ? `url("${m.th}")` : '' }, 'aria-label': mediaLabel(row.kind), onclick: async () => {
+          try {
+            const { fetchMedia } = await import('./media.js'); const blob = await fetchMedia(this, msg); const url = URL.createObjectURL(blob);
+            sheet(row.kind === 'image' ? h('div', { class: 'lightbox-inner' }, h('img', { src: url, alt: '' })) : h('div', { class: 'lightbox-inner' }, h('video', { src: url, controls: true, playsinline: true, style: { width: '100%' } })), { cls: 'lightbox', onClose: () => setTimeout(() => URL.revokeObjectURL(url), 1000) });
+          } catch { toast(t('This media is no longer available')); }
+        } }, row.kind === 'video' ? icon('play', 18) : null));
+      } else {
+        tiles.push(h('button', { class: 'mg-doc', type: 'button', onclick: async () => {
+          if (m.p2p) { const rec = this.p2p?.recs.get(m.p2p.id); if (rec?.status === 'done' && rec.role === 'recv') this.p2p.saveFile(rec); else toast(t('Open the chat to see this transfer')); return; }
+          try { const { fetchMedia } = await import('./media.js'); downloadBlob(await fetchMedia(this, msg), m.name || 'file'); } catch { toast(t('This file is no longer available')); }
+        } }, icon(row.kind === 'audio' ? 'music' : 'file', 18), h('span', { class: 'ellip' }, m.name || mediaLabel(row.kind)), h('small', { class: 'muted' }, fmtSize(m.size))));
+      }
+    }
+    grid.replaceChildren(...(tiles.length ? tiles : [h('p', { class: 'muted small' }, t('No media yet'))]));
   }
 
   async openChat(chatId, push = true) {
     if (chatId === OFFICIAL_ID) return this.openOfficial(push);
     const c = this.chats.get(chatId); if (!c) return;
+    if (this.prefs.isHidden(chatId) && !this.prefs.unlocked && this.prefs.lock) return this.unlockHidden(() => this.openChat(chatId, push));
+    if (this.prefs.get(chatId).marked_unread) this.prefs.set(chatId, { marked_unread: false });
     this.view?.destroy();
     this.stopAudio();
     this.view = new ChatView(this, c);
@@ -885,28 +1334,77 @@ class App {
 
   // ---------------------------------------------------------------- SETTINGS
   async openSettings() {
+    if (innerWidth <= 768 && this.shell && !this.view) { this.showTab('you'); return; }
+    const s = sheet(h('div'), {});
+    s.panel.lastChild.replaceWith(this.settingsContent(() => s.close()));
+  }
+
+  /** Settings as a node: in a sheet (desktop) or inside the "You" tab (phones). */
+  settingsContent(closeFn) {
+    const close = () => closeFn?.();
     const p = this.profile;
-    const used = await S.mediaUsage().catch(() => 0);
-    const fp = await E2E.keyFingerprint(this.myJwk);
-    const notifBtn = pushConfigured ? this.pushSettingItem() : ('Notification' in window) ? h('button', { class: 'set-item', type: 'button', onclick: async () => {
-      const r = await Notification.requestPermission(); toast(r === 'granted' ? 'Notifications on (while the app is open)' : 'Notifications blocked in browser settings');
-    } }, icon('info', 20), h('span', null, 'Notifications'), h('small', null, Notification.permission === 'granted' ? 'On' : 'Off')) : null;
-    const adminLink = this.isAdmin ? h('a', { class: 'set-item', href: 'admin.html' }, icon('shield', 20), h('span', null, 'Admin panel'), h('small', null, 'Admins only')) : null;
-    const s = sheet(h('div', { class: 'settings' },
-      h('div', { class: 'set-profile' }, avatar(this.myName(), this.avatarUrl(p), 72),
+    const wrap = h('div', { class: 'settings' });
+    const item = (ic, label, fn, extra = null, cls = '') => h('button', { class: 'set-item ' + cls, type: 'button', onclick: fn }, icon(ic, 20), h('span', null, label), extra);
+    const notifBtn = pushConfigured || isNative ? this.pushSettingItem() : ('Notification' in window) ? item('bell', t('Notifications'), async () => {
+      const r = await Notification.requestPermission(); toast(r === 'granted' ? t('Notifications on (while the app is open)') : t('Notifications blocked in browser settings'));
+    }, h('small', null, Notification.permission === 'granted' ? t('On') : t('Off'))) : null;
+    const langName = LANGS.find((l) => l.code === getLang())?.name || 'English';
+    const usedEl = h('small', null, '…');
+    S.mediaUsage().then((u) => { usedEl.textContent = fmtSize(u); }).catch(() => {});
+    const fpEl = h('small', { class: 'mono' }, '…');
+    E2E.keyFingerprint(this.myJwk).then((fp) => { fpEl.textContent = fp; }).catch(() => {});
+    const blockedN = this.prefs.blocked.size;
+    wrap.append(
+      h('button', { class: 'set-profile', type: 'button', onclick: () => { close(); this.renderProfileEdit(); } }, avatar(this.myName(), this.avatarUrl(p), 72),
         h('div', null, h('h3', null, p.display_name || p.username), h('p', { class: 'muted' }, '@' + p.username), h('p', { class: 'small' }, p.about || ''))),
-      h('button', { class: 'set-item', type: 'button', onclick: () => { s.close(); this.renderProfileEdit(); } }, icon('user', 20), h('span', null, 'Edit profile')),
-      h('button', { class: 'set-item', type: 'button', onclick: () => { s.close(); this.showStarred(); } }, icon('star', 20), h('span', null, 'Starred messages')),
+      item('user', t('Edit profile'), () => { close(); this.renderProfileEdit(); }),
+      item('star', t('Starred messages'), () => { close(); this.showStarred(); }),
+      item('archive', t('Archived chats'), () => { close(); this.showTab('chats'); this.showArchived = true; this.renderChatList(); }),
+      h('h4', { class: 'set-h' }, t('Privacy')),
+      item('eyeOff', t('Hidden chats'), () => { close(); this.prefs.lock ? this.unlockHidden(() => this.setupLock()) : this.setupLock(); }, h('small', null, this.prefs.lock ? (this.prefs.lock.kind === 'pin' ? t('PIN set — change') : t('Password set — change')) : t('Set PIN'))),
+      item('ban', t('Blocked contacts'), () => { close(); this.showBlocked(); }, h('small', null, String(blockedN))),
+      h('h4', { class: 'set-h' }, t('Notifications')),
       notifBtn,
-      adminLink,
-      h('div', { class: 'set-item static' }, icon('shield', 20), h('span', null, 'This device’s key'), h('small', { class: 'mono' }, fp)),
-      h('button', { class: 'set-item', type: 'button', onclick: async () => { await S.mediaClear(); toast('Local media cache cleared'); s.close(); } }, icon('image', 20), h('span', null, 'Clear media cache'), h('small', null, fmtSize(used))),
-      h('h4', { class: 'set-h' }, 'Your data · તમારો ડેટા'),
-      h('button', { class: 'set-item', type: 'button', onclick: () => this.exportData() }, icon('download', 20), h('span', null, 'Download my data')),
-      h('a', { class: 'set-item', href: 'privacy.html', target: '_blank', rel: 'noopener' }, icon('lock', 20), h('span', null, 'Privacy policy & grievance')),
-      h('button', { class: 'set-item danger', type: 'button', onclick: () => { s.close(); this.deleteAccount(); } }, icon('trash', 20), h('span', null, 'Delete my account and all data')),
-      h('button', { class: 'set-item', type: 'button', onclick: () => { s.close(); this.signOut(); } }, icon('logout', 20), h('span', null, 'Sign out')),
-      h('p', { class: 'small muted center' }, `${CONFIG.APP_NAME} · no ads, no trackers · Grievance: ${CONFIG.GRIEVANCE_EMAIL}`)));
+      h('h4', { class: 'set-h' }, t('Appearance')),
+      item(document.documentElement.dataset.theme === 'light' ? 'sun' : 'moon', t('Theme'), (e) => { const tm = this.toggleTheme(); e.currentTarget.querySelector('small').textContent = tm === 'light' ? t('Light') : t('Dark'); }, h('small', null, document.documentElement.dataset.theme === 'light' ? t('Light') : t('Dark'))),
+      item('globe', t('Language'), () => this.pickLanguage(), h('small', null, langName)),
+      h('h4', { class: 'set-h' }, t('Storage & security')),
+      h('div', { class: 'set-item static' }, icon('shield', 20), h('span', null, t('This device’s key')), fpEl),
+      item('image', t('Clear media cache'), async () => { await S.mediaClear(); usedEl.textContent = fmtSize(0); toast(t('Local media cache cleared')); }, usedEl),
+      this.isAdmin ? h('a', { class: 'set-item', href: 'admin.html' }, icon('shield', 20), h('span', null, t('Admin panel')), h('small', null, t('Admins only'))) : null,
+      h('h4', { class: 'set-h' }, t('Your data')),
+      item('download', t('Download my data'), () => this.exportData()),
+      h('a', { class: 'set-item', href: 'privacy.html', target: '_blank', rel: 'noopener' }, icon('lock', 20), h('span', null, t('Privacy policy & grievance'))),
+      item('trash', t('Delete my account and all data'), () => { close(); this.deleteAccount(); }, null, 'danger'),
+      item('logout', t('Sign out'), () => { close(); this.signOut(); }),
+      h('p', { class: 'small muted center' }, `${CONFIG.APP_NAME} · ${t('no ads, no trackers')} · ${t('Grievance')}: ${CONFIG.GRIEVANCE_EMAIL}`));
+    return wrap;
+  }
+
+  pickLanguage() {
+    const cur = getLang();
+    const s = sheet(h('div', { class: 'dialog' }, h('h3', null, t('Language')),
+      h('div', { class: 'list' }, LANGS.map((l) => h('button', { class: 'list-item' + (l.code === cur ? ' accent' : ''), type: 'button', onclick: () => { s.close(); if (l.code !== cur) setLang(l.code); } },
+        icon(l.code === cur ? 'check' : 'globe', 20), h('div', { class: 'grow' }, l.name))))));
+  }
+
+  showBlocked() {
+    const ids = [...this.prefs.blocked];
+    const s = sheet(h('div', { class: 'dialog' }, h('h3', null, t('Blocked contacts')),
+      ids.length ? h('div', { class: 'list' }, ids.map((uid) => h('div', { class: 'list-item' }, avatar(this.nameOf(uid), this.avatarUrl(this.profiles.get(uid)), 38),
+        h('div', { class: 'grow' }, this.nameOf(uid)),
+        h('button', { class: 'btn sm ghost', type: 'button', onclick: async () => { s.close(); await this.toggleBlock(uid); this.showBlocked(); } }, t('Unblock'))))) :
+        h('p', { class: 'muted' }, t('Nobody is blocked.'))));
+    ids.forEach((u) => { if (!this.profiles.has(u)) this.profileOf(u); });
+  }
+
+  async autoNativePush() {
+    try {
+      if (localStorage.getItem('hush.pushOff')) return;
+      const info = await nativeInfo();
+      if (!info?.firebase) return;
+      await enablePush(this.sb);
+    } catch (e) { console.warn('native push', e); }
   }
 
   pushSettingItem() {

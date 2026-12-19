@@ -65,6 +65,20 @@ const P = {
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/>',
   chat: '<path d="M20 12a8 8 0 01-11.6 7.1L4 20l1-4.2A8 8 0 1120 12z"/>',
   chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+  dots: '<circle cx="5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="19" cy="12" r="1.6" fill="currentColor"/>',
+  updates: '<circle cx="12" cy="12" r="4.2"/><path d="M12 3a9 9 0 019 9M21 12a9 9 0 01-9 9M12 21a9 9 0 01-6.4-2.6M3.6 15.4A9 9 0 013 12M3.6 8.6A9 9 0 017 4.4"/>',
+  pin: '<path d="M9 4h6l-1 5 3 3v2H7v-2l3-3z"/><path d="M12 14v6"/>',
+  bellOff: '<path d="M8.6 4.6A6 6 0 0118 9c0 3 .8 5 2 6.5H9M6.2 6.6A6 6 0 006 9c0 3-.8 5-2 6.5h4M10 19a2 2 0 004 0M3 3l18 18"/>',
+  bell: '<path d="M6 9a6 6 0 0112 0c0 3 .8 5 2 6.5H4C5.2 14 6 12 6 9zM10 19a2 2 0 004 0"/>',
+  archive: '<rect x="3" y="4" width="18" height="4.5" rx="1.5"/><path d="M5 8.5V19a1.5 1.5 0 001.5 1.5h11A1.5 1.5 0 0019 19V8.5M10 12.5h4"/>',
+  eyeOff: '<path d="M10.6 5.1A9.7 9.7 0 0112 5c5 0 8.5 4.5 9.5 7a13 13 0 01-2.7 3.8M6.6 6.6C4.4 8 3 10.2 2.5 12c1 2.5 4.5 7 9.5 7a9.6 9.6 0 005.4-1.6M9.9 9.9a3 3 0 004.2 4.2M3 3l18 18"/>',
+  eye: '<path d="M2.5 12C3.5 9.5 7 5 12 5s8.5 4.5 9.5 7c-1 2.5-4.5 7-9.5 7s-8.5-4.5-9.5-7z"/><circle cx="12" cy="12" r="3"/>',
+  ban: '<circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/>',
+  flag: '<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 010 18M12 3a14 14 0 000 18"/>',
+  unread: '<path d="M20 12a8 8 0 01-11.6 7.1L4 20l1-4.2A8 8 0 1116 5.1"/><circle cx="19" cy="5" r="2.5" fill="currentColor"/>',
+  callIn: '<path d="M5 4h3l2 5-2.5 1.5a11 11 0 006 6L15 14l5 2v3a2 2 0 01-2 2A16 16 0 013 6a2 2 0 012-2"/><path d="M15 3l-0 6h6M15 9l6-6"/>',
+  callOut: '<path d="M5 4h3l2 5-2.5 1.5a11 11 0 006 6L15 14l5 2v3a2 2 0 01-2 2A16 16 0 013 6a2 2 0 012-2"/><path d="M21 9V3h-6M21 3l-6 6"/>',
   wifiOff: '<path d="M3 3l18 18M8.5 16.5a5 5 0 017 0M5 12.5a10 10 0 015.2-2.7M19 12.5a10 10 0 00-2.1-1.6M2 8.8a15 15 0 015.5-3.2M22 8.8A15 15 0 0012 5c-.7 0-1.3 0-2 .1M12 20h.01"/>',
 };
 export function icon(name, size = 22, cls = '') {
@@ -162,7 +176,8 @@ export function fmtSize(n) {
   if (n == null) return '';
   if (n < 1024) return n + ' B';
   if (n < 1048576) return (n / 1024).toFixed(0) + ' KB';
-  return (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + ' MB';
+  if (n < 1073741824) return (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + ' MB';
+  return (n / 1073741824).toFixed(n < 10737418240 ? 2 : 1) + ' GB';
 }
 export function fmtDur(s) { s = Math.max(0, Math.round(s || 0)); return `${Math.floor(s / 60)}:${pad(s % 60)}`; }
 
@@ -196,3 +211,43 @@ export function downloadBlob(blob, name) {
 }
 
 export const isTouch = () => matchMedia('(pointer: coarse)').matches;
+
+/**
+ * Small action menu: a popover next to the pointer on desktop, a bottom sheet
+ * on touch screens. items: [icon, label, fn, cls?] (falsy entries are skipped).
+ */
+export function popMenu(items, { anchor = null, x = null, y = null, header = null } = {}) {
+  const close = () => { menu.remove(); back.remove(); document.removeEventListener('keydown', esc); };
+  const esc = (e) => { if (e.key === 'Escape') close(); };
+  const menu = h('div', { class: 'msg-menu glass', role: 'menu' }, header,
+    h('div', { class: 'menu-items' }, items.filter(Boolean).map(([ic, label, fn, cls]) =>
+      h('button', { type: 'button', role: 'menuitem', class: cls || '', onclick: () => { close(); fn(); } }, icon(ic, 18), h('span', null, label)))));
+  const back = h('div', { class: 'menu-back', onclick: close });
+  document.addEventListener('keydown', esc);
+  document.body.append(back, menu);
+  const r = anchor?.getBoundingClientRect();
+  if (!isTouch() && (r || x != null)) {
+    const mw = menu.offsetWidth, mh = menu.offsetHeight;
+    let left = x ?? r.left, top = y ?? r.bottom + 6;
+    left = Math.max(8, Math.min(innerWidth - mw - 8, left));
+    if (top + mh > innerHeight - 8) top = Math.max(8, (y ?? r.top) - mh - 6);
+    Object.assign(menu.style, { left: left + 'px', top: top + 'px' });
+  } else menu.classList.add('as-sheet');
+  requestAnimationFrame(() => menu.classList.add('open'));
+  return { close };
+}
+
+/** Long-press (touch / pen / mouse hold) + right-click on elements matching `sel` inside `root`. */
+export function onLongPress(root, sel, fn, ms = 480) {
+  let st = null;
+  const cancel = () => { if (st) clearTimeout(st.t); st = null; };
+  root.addEventListener('pointerdown', (e) => {
+    const el = e.target.closest(sel); if (!el || e.button > 0) return;
+    st = { el, x: e.clientX, y: e.clientY, t: setTimeout(() => { const s = st; st = null; if (!s) return; s.el.dataset.lp = '1'; setTimeout(() => delete s.el.dataset.lp, 600); haptic(12); fn(s.el, e.clientX, e.clientY); }, ms) };
+  });
+  root.addEventListener('pointermove', (e) => { if (st && (Math.abs(e.clientX - st.x) > 10 || Math.abs(e.clientY - st.y) > 10)) cancel(); });
+  root.addEventListener('pointerup', cancel); root.addEventListener('pointercancel', cancel); root.addEventListener('pointerleave', cancel);
+  root.addEventListener('contextmenu', (e) => { const el = e.target.closest(sel); if (!el) return; e.preventDefault(); cancel(); fn(el, e.clientX, e.clientY); });
+  // the click that ends a long-press must not also open the item
+  root.addEventListener('click', (e) => { const el = e.target.closest(sel); if (el?.dataset.lp) { e.preventDefault(); e.stopPropagation(); delete el.dataset.lp; } }, true);
+}

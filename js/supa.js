@@ -9,7 +9,7 @@ export async function getClient() {
   const { createClient } = await import(CONFIG.SUPABASE_JS_URL);
   client = createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_ANON_KEY, {
     auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'pkce' },
-    realtime: { params: { eventsPerSecond: 10 } },
+    realtime: { params: { eventsPerSecond: 20 } },
   });
   return client;
 }

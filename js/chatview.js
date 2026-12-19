@@ -3,7 +3,8 @@
 import { CONFIG } from '../config.js';
 import { t } from './i18n.js';
 import { chOpts } from './supa.js';
-import { h, icon, iconBtn, toast, haptic, sheet, confirmDialog, fmtTime, fmtDay, fmtLastSeen, fmtFull, fmtSize, fmtDur, avatar, downloadBlob, throttle, isTouch } from './util.js';
+import { h, icon, iconBtn, toast, haptic, sheet, confirmDialog, fmtTime, fmtDay, fmtLastSeen, fmtFull, fmtSize, fmtDur, avatar, downloadBlob, throttle, debounce, isTouch, popMenu } from './util.js';
+import { draftKey, sealText, openText } from './crypto.js';
 import { emojiPicker, QUICK, pushRecent } from './emoji.js';
 import { flagsForChat, flagSet, outboxAll } from './store.js';
 import { fetchMedia, compressImage, videoInfo, audioDuration, kindOf, startRecording, recorderSupported, MAX_BYTES } from './media.js';
@@ -36,7 +37,7 @@ export class ChatView {
     const peer = c.peer_id ? this.app.profiles.get(c.peer_id) : null;
     const head = h('header', { class: 'chat-head glass' },
       iconBtn('back', 'Back', () => this.app.closeChat(), 'only-mobile'),
-      h('button', { class: 'chat-head-id', type: 'button', onclick: () => this.showEncryption() },
+      h('button', { class: 'chat-head-id', type: 'button', onclick: () => this.openInfo() },
         c.is_group ? avatar(c.title, null, 40) : avatar(this.app.chatName(c), this.app.avatarUrl(peer), 40),
         h('div', { class: 'chat-head-text' }, this.title, this.status)),
       h('div', { class: 'grow' }),
@@ -49,8 +50,11 @@ export class ChatView {
     this.listEl = h('div', { class: 'msg-list', role: 'log', 'aria-live': 'polite', 'aria-label': 'Messages' }, this.sentinel);
     this.scroller = h('div', { class: 'msg-scroll' }, h('div', { class: 'e2e-pill' }, icon('lock', 13), ' Messages and calls are end-to-end encrypted. Tap the name for the safety number.'), this.listEl);
     this.jump = h('button', { class: 'jump-btn glass', type: 'button', hidden: true, 'aria-label': 'Scroll to latest', onclick: () => this.scrollBottom(true) }, icon('back', 20, 'rot-270'));
+    this.draftEl = h('div', { class: 'row them draft-row', hidden: true, 'aria-live': 'off' }, h('div', { class: 'bubble draft-bubble' }, h('div', { class: 'text' })));
+    this.scroller.append(this.draftEl);
     this.composer = this.buildComposer();
-    this.el = h('section', { class: 'chat-view', 'aria-label': 'Conversation with ' + this.app.chatName(c) }, head, this.notice, this.scroller, this.jump, this.composer);
+    this.blockBar = h('button', { class: 'block-bar glass', type: 'button', hidden: true, onclick: () => this.app.toggleBlock(this.chat.peer_id) }, icon('ban', 16), ' ', t('You blocked this contact. Tap to unblock.'));
+    this.el = h('section', { class: 'chat-view', 'aria-label': t('Conversation with {name}', { name: this.app.chatName(c) }) }, head, this.notice, this.scroller, this.jump, this.blockBar, this.composer);
     container.replaceChildren(this.el);
 
     // observers
@@ -81,12 +85,23 @@ export class ChatView {
     this.topIO.observe(this.sentinel);
     this.joinRealtime(peer);
     this.checkKeyChange();
+    this.refreshBlocked();
+  }
+
+  openInfo() { if (this.chat.is_group) this.showMembers(); else this.app.openProfile(this.chat.peer_id, this.chat.id); }
+  blocked() { return !this.chat.is_group && !!this.app.prefs?.isBlocked(this.chat.peer_id); }
+  refreshBlocked() {
+    if (!this.blockBar) return;
+    const b = this.blocked();
+    this.blockBar.hidden = !b; this.composer.hidden = b;
+    if (b) this.hideDraft();
   }
 
   destroy() {
     this.alive = false;
     this.topIO?.disconnect(); this.mediaIO?.disconnect(); this.resizeObs?.disconnect();
     this.scroller?.removeEventListener('scroll', this.onScroll);
+    clearTimeout(this.draftTimer);
     for (const t of this.timers) clearTimeout(t);
     for (const t of this.typing.values()) clearTimeout(t);
     this.recorder?.cancel?.();
@@ -112,8 +127,10 @@ export class ChatView {
     const sb = this.app.sb;
     this.chatCh = sb.channel('chat:' + this.chat.id, chOpts())
       .on('broadcast', { event: 'typing' }, ({ payload }) => this.onTyping(payload))
+      .on('broadcast', { event: 'draft' }, ({ payload }) => this.onDraft(payload).catch(() => {}))
       .subscribe();
-    this.sendTyping = throttle(() => this.chatCh?.send({ type: 'broadcast', event: 'typing', payload: { uid: this.app.me.id } }).catch?.(() => {}), 2500);
+    this.sendTyping = throttle(() => { if (!this.blocked()) this.chatCh?.send({ type: 'broadcast', event: 'typing', payload: { uid: this.app.me.id } }).catch?.(() => {}); }, 2500);
+    this.sendDraft = trailing(() => this.pushDraft().catch(() => {}), 150);
     if (!this.chat.is_group && this.chat.peer_id) {
       this.peerOnline = false;
       this.lastSeen = peer?.last_seen;
@@ -127,6 +144,52 @@ export class ChatView {
     }
     this.renderStatus();
   }
+
+  // ---- live typing preview (1:1): the other person sees the text as it is
+  // typed, as a faded bubble. Encrypted (see crypto.draftKey), never stored.
+  async draftKeyFor(peerKid, peerPub) {
+    return draftKey(this.app.priv, peerPub, this.chat.id, `${this.app.kid}|${peerKid}|${this.chat.id}`);
+  }
+  async pushDraft() {
+    if (this.chat.is_group || !this.chatCh || this.blocked()) return;
+    const text = this.editing ? '' : (this.input?.value || '').slice(0, 2000);
+    if (text === this.lastDraft) return;
+    this.lastDraft = text;
+    const peer = (await this.app.members(this.chat.id)).find((m) => m.uid !== this.app.me.id);
+    if (!peer?.pub) return;
+    const base = { uid: this.app.me.id, kid: this.app.kid, to: peer.kid };
+    const payload = text.trim() ? { ...base, ...(await sealText(await this.draftKeyFor(peer.kid, peer.pub), text)) } : { ...base, clear: true };
+    this.chatCh?.send({ type: 'broadcast', event: 'draft', payload }).catch?.(() => {});
+  }
+  /** Tell the other side to remove my draft bubble (message sent, or I left the box). */
+  hideMyDraft() {
+    if (this.chat.is_group || !this.lastDraft) return;
+    this.lastDraft = '';
+    this.app.members(this.chat.id).then((ms) => {
+      const peer = ms.find((m) => m.uid !== this.app.me.id);
+      if (peer) this.chatCh?.send({ type: 'broadcast', event: 'draft', payload: { uid: this.app.me.id, kid: this.app.kid, to: peer.kid, clear: true } }).catch?.(() => {});
+    }).catch(() => {});
+  }
+  async onDraft(p) {
+    if (!p?.uid || p.uid === this.app.me.id || p.uid !== this.chat.peer_id || this.blocked()) return;
+    if (p.to && p.to !== this.app.kid) return;   // encrypted for another device of mine
+    if (p.clear) return this.hideDraft();
+    await this.app.prefetchKeys([p.kid]);
+    const pub = this.app.pubs.get(p.kid)?.pub; if (!pub) return;
+    const text = await openText(await this.draftKeyFor(p.kid, pub), p.iv, p.c);
+    this.onTyping({ uid: p.uid });
+    this.showDraft(text);
+  }
+  showDraft(text) {
+    if (!this.draftEl) return;
+    const stick = this.atBottom(80);
+    this.draftEl.querySelector('.text').textContent = text;
+    this.draftEl.hidden = false;
+    if (stick) this.scroller.scrollTop = this.scroller.scrollHeight;
+    clearTimeout(this.draftTimer);
+    this.draftTimer = setTimeout(() => this.hideDraft(), 6000);
+  }
+  hideDraft() { clearTimeout(this.draftTimer); if (this.draftEl) { this.draftEl.hidden = true; this.draftEl.querySelector('.text').textContent = ''; } }
 
   onTyping({ uid }) {
     if (!uid || uid === this.app.me.id) return;
@@ -164,6 +227,8 @@ export class ChatView {
   // ------------------------------------------------------------ loading
   async fetchPage(before) {
     let q = this.app.sb.from('messages').select('*').eq('chat_id', this.chat.id);
+    const cleared = this.app.prefs?.clearedAt(this.chat.id);
+    if (cleared) q = q.gt('created_at', cleared);
     if (before) q = q.lt('created_at', before);
     const { data, error } = await q.order('created_at', { ascending: false }).limit(CONFIG.PAGE_SIZE);
     if (error) throw error;
@@ -290,7 +355,7 @@ export class ChatView {
     if (!this.alive || this.msgs.has(row.id)) return;
     const stick = this.atBottom() || row.sender_id === this.app.me.id;
     this.appendMany([m]);
-    if (row.sender_id !== this.app.me.id) { this.typing.delete(row.sender_id); this.renderStatus(); }
+    if (row.sender_id !== this.app.me.id) { this.typing.delete(row.sender_id); this.renderStatus(); this.hideDraft(); }
     if (stick) { this.scrollBottom(true); this.trim(); }
     else this.jump.hidden = false;
   }
@@ -425,6 +490,7 @@ export class ChatView {
 
   renderMedia(m) {
     const p = m.payload.m, kind = m.row.kind;
+    if (p.p2p && this.app.p2p) return this.app.p2p.bubble(m);
     const progress = m.progress != null ? h('div', { class: 'progress', style: { '--p': m.progress } }, h('b', null, Math.round(m.progress * 100) + '%')) : null;
     if (kind === 'image' || kind === 'video') {
       const ratio = p.w && p.h ? Math.max(0.5, Math.min(1.8, p.w / p.h)) : 1.33;
@@ -692,7 +758,9 @@ export class ChatView {
     fileIn.onchange = () => { const fs = [...fileIn.files]; fileIn.value = ''; if (fs.length) this.previewFiles(fs); };
     const grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(140, ta.scrollHeight) + 'px'; };
     const refresh = () => { const has = ta.value.trim().length > 0 || this.editing; sendBtn.replaceChildren(icon(has ? (this.editing ? 'check' : 'send') : 'mic', 22)); sendBtn.classList.toggle('is-send', !!has); sendBtn.setAttribute('aria-label', has ? 'Send' : 'Record voice note'); };
-    ta.addEventListener('input', () => { grow(); refresh(); if (ta.value) this.sendTyping?.(); });
+    ta.addEventListener('input', () => { grow(); refresh(); if (ta.value) this.sendTyping?.(); this.sendDraft?.(); });
+    ta.addEventListener('blur', () => { if (this.lastDraft) this.hideMyDraft(); });
+    ta.addEventListener('focus', () => { if (ta.value) this.sendDraft?.(); });
     ta.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.shiftKey && !isTouch()) { e.preventDefault(); this.submit(); }
       if (e.key === 'Escape') this.clearBanner();
@@ -764,24 +832,37 @@ export class ChatView {
     const payload = { t: text, rq: this.replyTo ? { s: this.replyTo.row.sender_id === this.app.me.id ? 'You' : this.app.nameOf(this.replyTo.row.sender_id), t: snippet(this.replyTo) } : null };
     const replyId = this.replyTo?.row.id || null;
     this.input.value = ''; this.clearBanner(); this.emojiOpen?.remove(); this.emojiOpen = null;
+    this.hideMyDraft();
     this.app.send(this.chat.id, 'text', payload, { replyTo: replyId });
   }
 
   previewFiles(files) {
-    const ok = files.filter((f) => f.size <= MAX_BYTES);
-    if (ok.length < files.length) toast(`Files over ${CONFIG.MAX_UPLOAD_MB} MB can't be sent`);
+    // ≤ MAX_UPLOAD_MB → encrypted upload to Supabase storage (as before).
+    // Bigger → sent directly phone-to-phone (WebRTC), no size limit, 1:1 chats only.
+    const small = files.filter((f) => f.size <= MAX_BYTES);
+    let big = files.filter((f) => f.size > MAX_BYTES);
+    if (big.length && (this.chat.is_group || !this.chat.peer_id)) { toast(t('Files over {n} MB can only be sent in one-to-one chats', { n: CONFIG.MAX_UPLOAD_MB }), 4500); big = []; }
+    if (big.length && !window.RTCPeerConnection) { toast(t('This browser cannot send big files')); big = []; }
+    if (big.length && this.blocked()) big = [];
+    const ok = [...small, ...big];
     if (!ok.length) return;
     const urls = [];
-    const cap = h('input', { class: 'field', placeholder: 'Add a caption…', 'aria-label': 'Caption' });
+    const cap = h('input', { class: 'field', placeholder: t('Add a caption…'), 'aria-label': t('Caption') });
     const thumbs = ok.map((f) => {
       const k = kindOf(f);
-      if (k === 'image' || k === 'video') { const u = URL.createObjectURL(f); urls.push(u); return k === 'image' ? h('img', { src: u, alt: '' }) : h('video', { src: u, muted: true }); }
+      if (f.size <= MAX_BYTES && (k === 'image' || k === 'video')) { const u = URL.createObjectURL(f); urls.push(u); return k === 'image' ? h('img', { src: u, alt: '' }) : h('video', { src: u, muted: true }); }
       return h('div', { class: 'doc small' }, icon(k === 'audio' ? 'music' : 'file', 20), h('span', null, f.name), h('small', null, fmtSize(f.size)));
     });
-    const s = sheet(h('div', { class: 'dialog' }, h('h3', null, `Send ${ok.length} file${ok.length > 1 ? 's' : ''}`),
+    const s = sheet(h('div', { class: 'dialog' }, h('h3', null, ok.length > 1 ? t('Send {n} files', { n: ok.length }) : t('Send 1 file')),
       h('div', { class: 'preview-strip' }, thumbs), cap,
-      h('div', { class: 'row-end' }, h('button', { class: 'btn ghost', onclick: () => s.close() }, 'Cancel'),
-        h('button', { class: 'btn primary', onclick: () => { s.close(); this.sendFiles(ok, cap.value.trim()); } }, icon('send', 18), ' Send'))),
+      big.length ? h('p', { class: 'small muted' }, icon('info', 13), ' ', t('Files over {n} MB go directly to {name}’s phone (no upload, no size limit). They start as soon as you are both online; Vayro can stay in the background.', { n: CONFIG.MAX_UPLOAD_MB, name: this.app.nameOf(this.chat.peer_id) })) : null,
+      h('div', { class: 'row-end' }, h('button', { class: 'btn ghost', onclick: () => s.close() }, t('Cancel')),
+        h('button', { class: 'btn primary', onclick: async () => {
+          s.close();
+          const caption = cap.value.trim();
+          if (small.length) await this.sendFiles(small, caption);
+          for (const [i, f] of big.entries()) await this.app.p2p.send(this.chat.id, this.chat.peer_id, f, !small.length && i === 0 ? caption : '');
+        } }, icon('send', 18), ' ', t('Send')))),
     { onClose: () => urls.forEach((u) => URL.revokeObjectURL(u)) });
   }
 
@@ -829,10 +910,77 @@ export class ChatView {
 
   // ------------------------------------------------------------ chat menu, encryption screen
   chatMenu(anchor) {
-    const s = sheet(h('div', { class: 'menu-items big' },
-      h('button', { type: 'button', onclick: () => { s.close(); this.showEncryption(); } }, icon('shield', 18), h('span', null, 'Encryption & safety number')),
-      h('button', { type: 'button', onclick: () => { s.close(); this.app.showStarred(this.chat.id); } }, icon('star', 18), h('span', null, 'Starred messages')),
-      this.chat.is_group ? h('button', { type: 'button', onclick: () => { s.close(); this.showMembers(); } }, icon('users', 18), h('span', null, 'Members')) : null));
+    const c = this.chat, app = this.app;
+    const muted = app.prefs?.isMuted(c.id);
+    popMenu([
+      [c.is_group ? 'users' : 'user', c.is_group ? t('Group info') : t('View contact'), () => this.openInfo()],
+      ['search', t('Search'), () => this.openSearch()],
+      [muted ? 'bell' : 'bellOff', muted ? t('Unmute') : t('Mute'), () => app.muteChat(c)],
+      ['star', t('Starred messages'), () => app.showStarred(c.id)],
+      ['shield', t('Encryption & safety number'), () => this.showEncryption()],
+      ['eyeOff', app.prefs?.isHidden(c.id) ? t('Unhide chat') : t('Hide chat'), () => (app.prefs?.isHidden(c.id) ? app.setPref(c, { hidden: false }, t('Chat is visible again')) : app.hideChat(c))],
+      !c.is_group && ['ban', this.blocked() ? t('Unblock') : t('Block'), () => app.toggleBlock(c.peer_id)],
+      ['x', t('Clear chat'), () => app.clearChat(c), 'danger'],
+    ], { anchor });
+  }
+
+  // ---- message search (messages are end-to-end encrypted, so the search
+  // runs on this device over the newest ~1500 messages of the chat)
+  openSearch() {
+    if (this.searchBar) { this.searchBar.querySelector('input').focus(); return; }
+    const inp = h('input', { class: 'search', type: 'search', placeholder: t('Search messages'), 'aria-label': t('Search messages'), enterkeyhint: 'search' });
+    const results = h('div', { class: 'search-results glass', hidden: true });
+    const close = () => { this.searchBar?.remove(); results.remove(); this.searchBar = null; };
+    this.searchBar = h('div', { class: 'chat-search glass' }, icon('search', 18), inp, iconBtn('x', t('Close'), close));
+    const run = debounce(async () => {
+      const q = inp.value.trim().toLowerCase();
+      if (q.length < 2) { results.hidden = true; return; }
+      results.hidden = false; results.replaceChildren(h('div', { class: 'pad center' }, h('span', { class: 'spinner' })));
+      const found = await this.searchMessages(q);
+      if (!this.alive || inp.value.trim().toLowerCase() !== q) return;
+      results.replaceChildren(...(found.length ? found.map(({ row, text }) => h('button', { class: 'list-item', type: 'button', onclick: () => { close(); this.jumpTo(row.id); } },
+        h('div', { class: 'grow' }, h('b', null, row.sender_id === this.app.me.id ? t('You') : this.app.nameOf(row.sender_id)), h('small', { class: 'muted block ellip' }, text.slice(0, 120))),
+        h('small', { class: 'muted' }, fmtDay(row.created_at)))) : [h('p', { class: 'muted pad' }, t('No messages found'))]));
+    }, 300);
+    inp.addEventListener('input', run);
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+    this.notice.before(this.searchBar, results);
+    inp.focus();
+  }
+
+  async searchMessages(q) {
+    if (!this.searchRows) {
+      const rows = [];
+      const cleared = this.app.prefs?.clearedAt(this.chat.id);
+      for (let i = 0; i < 3; i++) {
+        let qq = this.app.sb.from('messages').select('*').eq('chat_id', this.chat.id).is('deleted_at', null);
+        if (cleared) qq = qq.gt('created_at', cleared);
+        const { data, error } = await qq.order('created_at', { ascending: false }).range(i * 500, i * 500 + 499);
+        if (error || !data?.length) break;
+        rows.push(...data);
+        if (data.length < 500) break;
+      }
+      await this.app.prefetchKeys(rows.map((r) => r.sender_kid));
+      this.searchRows = rows;
+      setTimeout(() => { this.searchRows = null; }, 120000);
+    }
+    const out = [];
+    for (const row of this.searchRows) {
+      if (this.flags.get(row.id)?.hidden) continue;
+      const d = await this.app.decrypt(row);
+      const text = [d.payload?.t, d.payload?.m?.name].filter(Boolean).join(' · ');
+      if (text && text.toLowerCase().includes(q)) out.push({ row, text });
+      if (out.length >= 60) break;
+    }
+    return out;
+  }
+
+  async jumpTo(id) {
+    for (let i = 0; i < 60 && !this.msgs.has(id) && this.hasMore && this.alive; i++) {
+      if (this.loading) { await new Promise((r) => setTimeout(r, 120)); continue; }
+      await this.loadOlder();
+    }
+    this.gotoMsg(id);
   }
 
   async showMembers() {
@@ -871,6 +1019,16 @@ export class ChatView {
     requestAnimationFrame(() => s.scrollTo({ top: s.scrollHeight, behavior: smooth ? 'smooth' : 'auto' }));
     this.jump.hidden = true;
   }
+}
+
+/** Throttle that always delivers the last call (so the final text is sent). */
+function trailing(fn, ms) {
+  let last = 0, tm = null;
+  return () => {
+    const wait = ms - (Date.now() - last);
+    if (wait <= 0) { last = Date.now(); fn(); }
+    else if (!tm) tm = setTimeout(() => { tm = null; last = Date.now(); fn(); }, wait);
+  };
 }
 
 function attachItem(ic, label, cls, fn) {
