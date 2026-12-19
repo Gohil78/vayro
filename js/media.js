@@ -1,5 +1,6 @@
 // Media helpers: image compression, video thumbnails, voice recording with a
 // live waveform, encrypted upload with progress, download + decrypt + cache.
+import { t } from './i18n.js';
 import { CONFIG } from '../config.js';
 import { encryptBlob, decryptBlob } from './crypto.js';
 import { mediaGet, mediaPut } from './store.js';

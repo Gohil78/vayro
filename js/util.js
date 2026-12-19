@@ -1,4 +1,5 @@
 // Small DOM + formatting helpers shared by every screen.
+import { t, locale } from './i18n.js';
 
 export const $ = (s, r = document) => r.querySelector(s);
 export const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -128,7 +129,7 @@ export function sheet(content, { onClose, cls = '' } = {}) {
   return { close, panel };
 }
 
-export function confirmDialog({ title, text, ok = 'OK', danger = false, input = null }) {
+export function confirmDialog({ title, text, ok = t('OK'), danger = false, input = null }) {
   return new Promise((resolve) => {
     let done = false;
     const inp = input ? h('input', { class: 'field', placeholder: input.placeholder || '', 'aria-label': input.label || title }) : null;
@@ -139,7 +140,7 @@ export function confirmDialog({ title, text, ok = 'OK', danger = false, input = 
     } }, ok);
     const s = sheet(h('div', { class: 'dialog' },
       h('h3', null, title), text ? h('p', { class: 'muted' }, text) : null, inp,
-      h('div', { class: 'row-end' }, h('button', { class: 'btn ghost', onclick: () => finish(false) }, 'Cancel'), okBtn)),
+      h('div', { class: 'row-end' }, h('button', { class: 'btn ghost', onclick: () => finish(false) }, t('Cancel')), okBtn)),
       { onClose: () => { if (!done) { done = true; resolve(false); } } });
   });
 }
@@ -148,30 +149,36 @@ export function confirmDialog({ title, text, ok = 'OK', danger = false, input = 
 const pad = (n) => String(n).padStart(2, '0');
 export function fmtTime(d) {
   d = new Date(d);
-  return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  return d.toLocaleTimeString(locale(), { hour: 'numeric', minute: '2-digit' });
+}
+/** 0 = today, 1 = yesterday, n = days ago */
+function daysAgo(d) {
+  const t0 = new Date(); t0.setHours(0, 0, 0, 0);
+  return Math.round((t0 - new Date(d).setHours(0, 0, 0, 0)) / 864e5);
 }
 export function fmtDay(d) {
   d = new Date(d);
-  const t = new Date(); t.setHours(0, 0, 0, 0);
-  const diff = Math.round((t - new Date(d).setHours(0, 0, 0, 0)) / 864e5);
-  if (diff === 0) return 'Today';
-  if (diff === 1) return 'Yesterday';
-  if (diff < 7) return d.toLocaleDateString([], { weekday: 'long' });
-  return d.toLocaleDateString([], { day: 'numeric', month: 'short', year: d.getFullYear() === t.getFullYear() ? undefined : 'numeric' });
+  const diff = daysAgo(d);
+  if (diff === 0) return t('Today');
+  if (diff === 1) return t('Yesterday');
+  if (diff < 7) return d.toLocaleDateString(locale(), { weekday: 'long' });
+  return d.toLocaleDateString(locale(), { day: 'numeric', month: 'short', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
 }
 export function fmtListTime(d) {
-  const day = fmtDay(d);
-  return day === 'Today' ? fmtTime(d) : day === 'Yesterday' ? day : new Date(d).toLocaleDateString([], { day: 'numeric', month: 'short' });
+  const diff = daysAgo(d);
+  return diff === 0 ? fmtTime(d) : diff === 1 ? t('Yesterday') : diff < 7 ? new Date(d).toLocaleDateString(locale(), { weekday: 'short' }) : new Date(d).toLocaleDateString(locale(), { day: 'numeric', month: 'short' });
 }
 export function fmtLastSeen(d) {
   if (!d) return '';
   const ms = Date.now() - new Date(d);
-  if (ms < 60e3) return 'last seen just now';
-  if (ms < 3600e3) return `last seen ${Math.floor(ms / 60e3)} min ago`;
-  const day = fmtDay(d);
-  return `last seen ${day === 'Today' ? 'today' : day.toLowerCase().startsWith('yest') ? 'yesterday' : day} at ${fmtTime(d)}`;
+  if (ms < 60e3) return t('last seen just now');
+  if (ms < 3600e3) return t('last seen {n} min ago', { n: Math.floor(ms / 60e3) });
+  const diff = daysAgo(d);
+  if (diff === 0) return t('last seen today at {time}', { time: fmtTime(d) });
+  if (diff === 1) return t('last seen yesterday at {time}', { time: fmtTime(d) });
+  return t('last seen {day} at {time}', { day: fmtDay(d), time: fmtTime(d) });
 }
-export function fmtFull(d) { return d ? new Date(d).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '—'; }
+export function fmtFull(d) { return d ? new Date(d).toLocaleString(locale(), { dateStyle: 'medium', timeStyle: 'short' }) : '—'; }
 export function fmtSize(n) {
   if (n == null) return '';
   if (n < 1024) return n + ' B';

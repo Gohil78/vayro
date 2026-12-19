@@ -66,7 +66,7 @@ export class CallManager {
   async start(peerId, video) {
     if (this.call) return toast(t('You are already in a call'));
     if (this.app.prefs?.isBlocked(peerId)) return toast(t('Unblock this contact to call them'));
-    if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) return toast('Calls need HTTPS and a modern browser');
+    if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) return toast(t('Calls need HTTPS and a modern browser'));
     const peer = await this.app.profileOf(peerId);
     const c = this.call = { id: uuid(), peerId, peer, video, outgoing: true, state: 'calling', facing: 'user' };
     this.renderUI();
@@ -85,10 +85,10 @@ export class CallManager {
         if (this.call !== c || c.state !== 'calling' || !c.pc?.localDescription) return clearInterval(c.reoffer);
         this.send(peerId, { t: 'offer', callId: c.id, sdp: c.pc.localDescription.toJSON(), video, name: this.app.myName(), re: true });
       }, 4000);
-      c.timeout = setTimeout(() => { if (this.call === c && c.state === 'calling') { this.send(peerId, { t: 'cancel', callId: c.id }); this.end(false, 'No answer'); } }, 45000);
+      c.timeout = setTimeout(() => { if (this.call === c && c.state === 'calling') { this.send(peerId, { t: 'cancel', callId: c.id }); this.end(false, t('No answer')); } }, 45000);
     } catch (e) {
       console.warn(e);
-      this.end(true, e.name === 'NotAllowedError' ? 'Microphone/camera permission denied' : 'Could not start the call');
+      this.end(true, e.name === 'NotAllowedError' ? t('Microphone/camera permission denied') : t('Could not start the call'));
     }
   }
 
@@ -108,8 +108,8 @@ export class CallManager {
       if (this.call !== c) return;
       const s = pc.connectionState;
       if (s === 'connected') this.onConnected();
-      else if (s === 'failed') this.end(true, 'Connection failed — this network may need a TURN server (see README)');
-      else if (s === 'disconnected') { this.setStatus('Reconnecting…'); clearTimeout(c.dc); c.dc = setTimeout(() => { if (this.call === c && pc.connectionState !== 'connected') this.end(true, 'Call dropped'); }, 12000); }
+      else if (s === 'failed') this.end(true, t('Connection failed — this network may need a TURN server (see README)'));
+      else if (s === 'disconnected') { this.setStatus(t('Reconnecting…')); clearTimeout(c.dc); c.dc = setTimeout(() => { if (this.call === c && pc.connectionState !== 'connected') this.end(true, t('Call dropped')); }, 12000); }
     };
   }
 
@@ -125,8 +125,8 @@ export class CallManager {
       this.call = { id: m.callId, peerId: m.from, peer, video: !!m.video, outgoing: false, state: 'ringing', offer: m.sdp, facing: 'user' };
       this.renderUI();
       this.call.tone = new Tone('ring'); this.call.tone.start();
-      this.call.timeout = setTimeout(() => { if (this.call?.id === m.callId && this.call.state === 'ringing') this.end(false, 'Missed call'); }, 45000);
-      this.app.notify(`${peer.display_name || peer.username}`, m.video ? 'Incoming video call' : 'Incoming voice call', 'call');
+      this.call.timeout = setTimeout(() => { if (this.call?.id === m.callId && this.call.state === 'ringing') this.end(false, t('Missed call')); }, 45000);
+      this.app.notify(`${peer.display_name || peer.username}`, m.video ? t('Incoming video call') : t('Incoming voice call'), 'call');
       return;
     }
     if (!c || m.callId !== c.id || m.from !== c.peerId) {
@@ -138,17 +138,17 @@ export class CallManager {
         if (c.state !== 'calling') break;              // duplicate answer
         clearTimeout(c.timeout); clearInterval(c.reoffer); c.tone?.stop();
         await c.pc.setRemoteDescription(m.sdp);
-        c.state = 'connecting'; this.setStatus('Connecting…');
+        c.state = 'connecting'; this.setStatus(t('Connecting…'));
         await this.flushIce(c);
         break;
       case 'ice':
         if (c.pc?.remoteDescription) await c.pc.addIceCandidate(m.c).catch(() => {});
         else { const l = this.pendingIce.get(c.id) || []; l.push(m.c); this.pendingIce.set(c.id, l); }
         break;
-      case 'decline': this.end(false, 'Call declined'); break;
-      case 'busy': this.end(false, 'Busy on another call'); break;
-      case 'cancel': this.end(false, 'Missed call'); break;
-      case 'end': this.end(false, 'Call ended'); break;
+      case 'decline': this.end(false, t('Call declined')); break;
+      case 'busy': this.end(false, t('Busy on another call')); break;
+      case 'cancel': this.end(false, t('Missed call')); break;
+      case 'end': this.end(false, t('Call ended')); break;
     }
   }
 
@@ -161,7 +161,7 @@ export class CallManager {
   async accept() {
     const c = this.call; if (!c || c.outgoing) return;
     clearTimeout(c.timeout); c.tone?.stop();
-    c.state = 'connecting'; this.renderUI(); this.setStatus('Connecting…');
+    c.state = 'connecting'; this.renderUI(); this.setStatus(t('Connecting…'));
     try {
       await this.setupPeer(c);
       await c.pc.setRemoteDescription(c.offer);
@@ -172,12 +172,12 @@ export class CallManager {
     } catch (e) {
       console.warn(e);
       this.send(c.peerId, { t: 'end', callId: c.id });
-      this.end(true, e.name === 'NotAllowedError' ? 'Microphone/camera permission denied' : 'Could not answer');
+      this.end(true, e.name === 'NotAllowedError' ? t('Microphone/camera permission denied') : t('Could not answer'));
     }
   }
 
   decline() { const c = this.call; if (!c) return; c.declined = true; this.send(c.peerId, { t: 'decline', callId: c.id }); this.end(false); }
-  hangup() { const c = this.call; if (!c) return; this.send(c.peerId, { t: c.state === 'calling' ? 'cancel' : 'end', callId: c.id }); this.end(false, 'Call ended'); }
+  hangup() { const c = this.call; if (!c) return; this.send(c.peerId, { t: c.state === 'calling' ? 'cancel' : 'end', callId: c.id }); this.end(false, t('Call ended')); }
 
   onConnected() {
     const c = this.call; if (!c || c.state === 'connected') return;
@@ -246,20 +246,20 @@ export class CallManager {
       c.local.addTrack(nt); c.facing = next;
       if (this.ui?.localVideo) this.ui.localVideo.srcObject = c.local;
       haptic();
-    } catch { toast('No other camera found'); }
+    } catch { toast(t('No other camera found')); }
   }
   async toggleSpeaker(btn) {
     const el = this.ui?.remoteVideo || this.ui?.remoteAudio;
-    if (!el?.setSinkId) { toast("Use your phone's speaker button or volume keys"); return; }
+    if (!el?.setSinkId) { toast(t('Use your phone’s speaker button or volume keys')); return; }
     try {
       const outs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audiooutput');
-      if (outs.length < 2) { toast('Only one audio output available'); return; }
+      if (outs.length < 2) { toast(t('Only one audio output available')); return; }
       const i = outs.findIndex((d) => d.deviceId === (el.sinkId || 'default'));
       const nx = outs[(i + 1) % outs.length];
       await el.setSinkId(nx.deviceId);
-      toast('Audio: ' + (nx.label || 'output ' + ((i + 1) % outs.length + 1)));
+      toast(t('Audio:') + ' ' + (nx.label || ((i + 1) % outs.length + 1)));
       btn.classList.toggle('on');
-    } catch { toast('Could not switch audio output'); }
+    } catch { toast(t('Could not switch audio output')); }
   }
 
   // ---- UI
@@ -274,7 +274,7 @@ export class CallManager {
     const name = c.peer?.display_name || c.peer?.username || 'Unknown';
     this.ui?.root.remove();
     const status = h('div', { class: 'call-status', 'aria-live': 'polite' },
-      c.state === 'ringing' ? (c.video ? 'Incoming video call' : 'Incoming voice call') : c.state === 'calling' ? 'Calling…' : c.state === 'connecting' ? 'Connecting…' : '');
+      c.state === 'ringing' ? (c.video ? t('Incoming video call') : t('Incoming voice call')) : c.state === 'calling' ? t('Calling…') : c.state === 'connecting' ? t('Connecting…') : '');
     const remoteVideo = c.video ? h('video', { class: 'remote-video', autoplay: true, playsinline: true }) : null;
     const remoteAudio = c.video ? null : h('audio', { autoplay: true });
     const localVideo = c.video ? h('video', { class: 'local-video', autoplay: true, playsinline: true, muted: true }) : null;
@@ -282,21 +282,21 @@ export class CallManager {
     const btn = (ic, label, fn, cls = '') => h('button', { class: 'call-btn ' + cls, 'aria-label': label, title: label, onclick: (e) => fn(e.currentTarget) }, icon(ic, 26));
     const controls = c.state === 'ringing'
       ? h('div', { class: 'call-controls ringing' },
-        h('div', { class: 'call-ctl' }, btn('phoneOff', 'Decline', () => this.decline(), 'end'), h('span', null, 'Decline')),
-        h('div', { class: 'call-ctl' }, btn(c.video ? 'video' : 'phone', 'Accept', () => this.accept(), 'accept pulse'), h('span', null, 'Accept')))
+        h('div', { class: 'call-ctl' }, btn('phoneOff', t('Decline'), () => this.decline(), 'end'), h('span', null, t('Decline'))),
+        h('div', { class: 'call-ctl' }, btn(c.video ? 'video' : 'phone', t('Accept'), () => this.accept(), 'accept pulse'), h('span', null, t('Accept'))))
       : h('div', { class: 'call-controls' },
-        btn('mic', 'Mute', (b) => this.toggleMute(b)),
-        c.video ? btn('video', 'Camera on/off', (b) => this.toggleCamera(b)) : null,
-        c.video ? btn('flip', 'Switch camera', () => this.switchCamera()) : null,
-        btn('speaker', 'Speaker', (b) => this.toggleSpeaker(b)),
-        btn('phoneOff', 'End call', () => this.hangup(), 'end'));
-    const root = h('div', { class: 'call-screen ' + (c.video ? 'is-video' : 'is-voice') + (c.state === 'connected' ? ' connected' : ''), role: 'dialog', 'aria-label': 'Call with ' + name },
+        btn('mic', t('Mute'), (b) => this.toggleMute(b)),
+        c.video ? btn('video', t('Camera on/off'), (b) => this.toggleCamera(b)) : null,
+        c.video ? btn('flip', t('Switch camera'), () => this.switchCamera()) : null,
+        btn('speaker', t('Speaker'), (b) => this.toggleSpeaker(b)),
+        btn('phoneOff', t('End call'), () => this.hangup(), 'end'));
+    const root = h('div', { class: 'call-screen ' + (c.video ? 'is-video' : 'is-voice') + (c.state === 'connected' ? ' connected' : ''), role: 'dialog', 'aria-label': t('Call with {name}', { name }) },
       h('div', { class: 'call-aurora' }),
       remoteVideo, remoteAudio,
       h('div', { class: 'call-top' },
         avatar(name, this.app.avatarUrl(c.peer), c.video && c.state === 'connected' ? 44 : 112, 'call-avatar'),
         h('div', { class: 'call-name' }, name),
-        h('div', { class: 'call-sub' }, icon('lock', 14), ' End-to-end encrypted'),
+        h('div', { class: 'call-sub' }, icon('lock', 14), ' ' + t('End-to-end encrypted')),
         status),
       localVideo, controls);
     document.body.append(root);

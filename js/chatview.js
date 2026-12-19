@@ -33,23 +33,23 @@ export class ChatView {
   async mount(container) {
     const c = this.chat;
     this.title = h('div', { class: 'chat-title' }, this.app.chatName(c));
-    this.status = h('div', { class: 'chat-status' }, c.is_group ? `${c.member_count} members` : '');
+    this.status = h('div', { class: 'chat-status' }, c.is_group ? t('{n} members', { n: c.member_count }) : '');
     const peer = c.peer_id ? this.app.profiles.get(c.peer_id) : null;
     const head = h('header', { class: 'chat-head glass' },
-      iconBtn('back', 'Back', () => this.app.closeChat(), 'only-mobile'),
+      iconBtn('back', t('Back'), () => this.app.closeChat(), 'only-mobile'),
       h('button', { class: 'chat-head-id', type: 'button', onclick: () => this.openInfo() },
         c.is_group ? avatar(c.title, null, 40) : avatar(this.app.chatName(c), this.app.avatarUrl(peer), 40),
         h('div', { class: 'chat-head-text' }, this.title, this.status)),
       h('div', { class: 'grow' }),
-      c.is_group ? null : iconBtn('phone', 'Voice call', () => this.app.calls.start(c.peer_id, false)),
-      c.is_group ? null : iconBtn('video', 'Video call', () => this.app.calls.start(c.peer_id, true)),
-      iconBtn('more', 'Chat options', (e) => this.chatMenu(e.currentTarget)));
+      c.is_group ? null : iconBtn('phone', t('Voice call'), () => this.app.calls.start(c.peer_id, false)),
+      c.is_group ? null : iconBtn('video', t('Video call'), () => this.app.calls.start(c.peer_id, true)),
+      iconBtn('more', t('Chat options'), (e) => this.chatMenu(e.currentTarget)));
 
     this.notice = h('div', { class: 'chat-notice', hidden: true });
     this.sentinel = h('div', { class: 'top-sentinel' }, h('span', { class: 'spinner' }));
-    this.listEl = h('div', { class: 'msg-list', role: 'log', 'aria-live': 'polite', 'aria-label': 'Messages' }, this.sentinel);
-    this.scroller = h('div', { class: 'msg-scroll' }, h('div', { class: 'e2e-pill' }, icon('lock', 13), ' Messages and calls are end-to-end encrypted. Tap the name for the safety number.'), this.listEl);
-    this.jump = h('button', { class: 'jump-btn glass', type: 'button', hidden: true, 'aria-label': 'Scroll to latest', onclick: () => this.scrollBottom(true) }, icon('back', 20, 'rot-270'));
+    this.listEl = h('div', { class: 'msg-list', role: 'log', 'aria-live': 'polite', 'aria-label': t('Messages') }, this.sentinel);
+    this.scroller = h('div', { class: 'msg-scroll' }, h('div', { class: 'e2e-pill' }, icon('lock', 13), ' ' + t('Messages and calls are end-to-end encrypted. Tap the name for the safety number.')), this.listEl);
+    this.jump = h('button', { class: 'jump-btn glass', type: 'button', hidden: true, 'aria-label': t('Scroll to latest'), onclick: () => this.scrollBottom(true) }, icon('back', 20, 'rot-270'));
     this.draftEl = h('div', { class: 'row them draft-row', hidden: true, 'aria-live': 'off' }, h('div', { class: 'bubble draft-bubble' }, h('div', { class: 'text' })));
     this.scroller.append(this.draftEl);
     this.composer = this.buildComposer();
@@ -102,8 +102,8 @@ export class ChatView {
     this.topIO?.disconnect(); this.mediaIO?.disconnect(); this.resizeObs?.disconnect();
     this.scroller?.removeEventListener('scroll', this.onScroll);
     clearTimeout(this.draftTimer);
-    for (const t of this.timers) clearTimeout(t);
-    for (const t of this.typing.values()) clearTimeout(t);
+    for (const tm of this.timers) clearTimeout(tm);
+    for (const tm of this.typing.values()) clearTimeout(tm);
     this.recorder?.cancel?.();
     if (this.chatCh) this.app.sb.removeChannel(this.chatCh);
     if (this.presCh) this.app.sb.removeChannel(this.presCh);
@@ -120,7 +120,7 @@ export class ChatView {
     if (m.el) { m.el.querySelectorAll('[data-mid]').forEach((x) => this.mediaIO?.unobserve(x)); m.el.remove(); m.el = null; }
   }
 
-  later(fn, ms) { const t = setTimeout(() => { this.timers.delete(t); fn(); }, ms); this.timers.add(t); return t; }
+  later(fn, ms) { const tm = setTimeout(() => { this.timers.delete(tm); fn(); }, ms); this.timers.add(tm); return tm; }
 
   // ------------------------------------------------------------ realtime (typing + presence)
   joinRealtime(peer) {
@@ -205,24 +205,24 @@ export class ChatView {
     if (typers.length) {
       this.status.classList.remove('online');
       this.status.replaceChildren(h('span', { class: 'dots' }, h('i'), h('i'), h('i')),
-        this.chat.is_group ? ` ${typers.map((u) => this.app.nameOf(u).split(' ')[0]).join(', ')} typing…` : ' typing…');
+        this.chat.is_group ? ' ' + t('{names} typing…', { names: typers.map((u) => this.app.nameOf(u).split(' ')[0]).join(', ') }) : ' ' + t('typing…'));
       return;
     }
-    if (this.chat.is_group) { this.status.textContent = `${this.chat.member_count} members · tap for encryption info`; return; }
+    if (this.chat.is_group) { this.status.textContent = t('{n} members · tap for info', { n: this.chat.member_count }); return; }
     this.status.classList.toggle('online', !!this.peerOnline);
-    this.status.textContent = this.peerOnline ? 'online' : fmtLastSeen(this.lastSeen);
+    this.status.textContent = this.peerOnline ? t('online') : fmtLastSeen(this.lastSeen);
   }
 
   checkKeyChange() {
     if (this.chat.is_group) return;
     const p = this.app.profiles.get(this.chat.peer_id);
-    if (!p?.current_key_id) { this.showNotice(`${this.app.nameOf(this.chat.peer_id)} hasn't set up encryption on any device yet. Messages can be sent once they open ${CONFIG.APP_NAME}.`); return; }
+    if (!p?.current_key_id) { this.showNotice(t('{name} hasn’t set up encryption on any device yet. Messages can be sent once they open {app}.', { name: this.app.nameOf(this.chat.peer_id), app: CONFIG.APP_NAME })); return; }
     const k = 'hush.kid.' + this.chat.peer_id;
     const prev = localStorage.getItem(k);
-    if (prev && prev !== p.current_key_id) this.showNotice(`${this.app.nameOf(this.chat.peer_id)}'s security code changed — they probably reinstalled or logged in on a new device. Tap the name to verify.`);
+    if (prev && prev !== p.current_key_id) this.showNotice(t('{name}’s security code changed — they probably reinstalled or logged in on a new device. Check the safety number.', { name: this.app.nameOf(this.chat.peer_id) }));
     localStorage.setItem(k, p.current_key_id);
   }
-  showNotice(t) { this.notice.hidden = false; this.notice.replaceChildren(icon('shield', 16), h('span', null, t), iconBtn('x', 'Dismiss', () => { this.notice.hidden = true; })); }
+  showNotice(msg) { this.notice.hidden = false; this.notice.replaceChildren(icon('shield', 16), h('span', null, msg), iconBtn('x', t('Dismiss'), () => { this.notice.hidden = true; })); }
 
   // ------------------------------------------------------------ loading
   async fetchPage(before) {
@@ -272,7 +272,7 @@ export class ChatView {
       this.app.markRead(this.chat.id);
     } catch (e) {
       console.warn(e);
-      if (this.alive) this.listEl.append(h('div', { class: 'sys' }, navigator.onLine ? 'Could not load messages.' : 'You are offline — showing nothing cached yet.'));
+      if (this.alive) this.listEl.append(h('div', { class: 'sys' }, navigator.onLine ? t('Could not load messages.') : t('You are offline — showing nothing cached yet.')));
     } finally {
       this.loading = false;
       if (this.sentinel) this.sentinel.hidden = !this.hasMore;
@@ -329,7 +329,7 @@ export class ChatView {
       this.list.push(m.row.id);
       const rows = this.rowsFor(m, prev);
       if (m.row.sender_id !== this.app.me.id) {
-        if (theirs === firstUnreadIdx && unreadCount) rows.unshift(h('div', { class: 'unread-sep' }, `${unreadCount} unread message${unreadCount > 1 ? 's' : ''}`));
+        if (theirs === firstUnreadIdx && unreadCount) rows.unshift(h('div', { class: 'unread-sep' }, t('{n} unread message(s)', { n: unreadCount })));
         theirs++;
       }
       frag.append(...rows);
@@ -372,7 +372,7 @@ export class ChatView {
   onReceipt(rec) {
     const m = this.msgs.get(rec.message_id); if (!m || m.row.sender_id !== this.app.me.id) return;
     m.receipts.set(rec.user_id, rec);
-    const t = m.el?.querySelector('.ticks'); if (t) t.replaceWith(this.ticks(m));
+    const tk = m.el?.querySelector('.ticks'); if (tk) tk.replaceWith(this.ticks(m));
   }
 
   onReaction(type, rec) {
@@ -433,13 +433,13 @@ export class ChatView {
 
     if (m.deleted || m.row.deleted_at) {
       bubble.classList.add('deleted');
-      bubble.append(h('span', { class: 'del-text' }, icon('trash', 14), mine ? ' You deleted this message' : ' This message was deleted'), this.meta(m, mine));
+      bubble.append(h('span', { class: 'del-text' }, icon('trash', 14), mine ? ' ' + t('You deleted this message') : ' ' + t('This message was deleted')), this.meta(m, mine));
       return row;
     }
     if (m.err) {
       bubble.classList.add('locked');
       bubble.append(h('span', { class: 'del-text' }, icon('lock', 14),
-        m.err === 'otherdevice' || m.err === 'nokey' ? ' Sent before this device was set up — it can’t be decrypted here.' : ' This message could not be decrypted.'), this.meta(m, mine));
+        m.err === 'otherdevice' || m.err === 'nokey' ? ' ' + t('Sent before this device was set up — it can’t be decrypted here.') : ' ' + t('This message could not be decrypted.')), this.meta(m, mine));
       return row;
     }
     const p = m.payload || {};
@@ -472,9 +472,9 @@ export class ChatView {
     const recips = Math.max(0, (this.chat.member_count || 2) - 1);
     const rs = [...m.receipts.values()];
     const all = (k) => rs.length >= recips && rs.length > 0 && rs.every((r) => r[k]);
-    if (all('read_at')) return h('span', { class: 'ticks read', title: 'Read' }, icon('checks', 15));
-    if (all('delivered_at')) return h('span', { class: 'ticks', title: 'Delivered' }, icon('checks', 15));
-    return h('span', { class: 'ticks', title: 'Sent' }, icon('check', 14));
+    if (all('read_at')) return h('span', { class: 'ticks read', title: t('Read') }, icon('checks', 15));
+    if (all('delivered_at')) return h('span', { class: 'ticks', title: t('Delivered') }, icon('checks', 15));
+    return h('span', { class: 'ticks', title: t('Sent') }, icon('check', 14));
   }
 
   renderReactions(m, rowEl = m.el) {
@@ -484,7 +484,7 @@ export class ChatView {
     const counts = new Map();
     for (const e of m.reactions.values()) counts.set(e, (counts.get(e) || 0) + 1);
     const mineE = m.reactions.get(this.app.me.id);
-    rowEl.append(h('button', { class: 'reactions', type: 'button', dataset: { act: 'reactinfo' }, 'aria-label': 'Reactions' },
+    rowEl.append(h('button', { class: 'reactions', type: 'button', dataset: { act: 'reactinfo' }, 'aria-label': t('Reactions') },
       [...counts].map(([e, n]) => h('span', { class: e === mineE ? 'mine' : '' }, e, n > 1 ? h('small', null, n) : null))));
   }
 
@@ -495,15 +495,15 @@ export class ChatView {
     if (kind === 'image' || kind === 'video') {
       const ratio = p.w && p.h ? Math.max(0.5, Math.min(1.8, p.w / p.h)) : 1.33;
       const box = h('div', { class: 'media ' + kind, style: { aspectRatio: String(ratio), backgroundImage: p.th ? `url("${p.th}")` : '' }, dataset: { mid: m.row.id, act: 'media' } },
-        kind === 'video' ? h('span', { class: 'badge' }, icon('play', 14), ' ', p.dur ? fmtDur(p.dur) : 'Video') : null, progress);
+        kind === 'video' ? h('span', { class: 'badge' }, icon('play', 14), ' ', p.dur ? fmtDur(p.dur) : t('Video')) : null, progress);
       this.queueMedia(m, box, p);
       return box;
     }
     if (kind === 'voice' || kind === 'audio') {
       const bars = (p.wave && p.wave.length ? p.wave : Array(40).fill(6)).map((v) => h('i', { style: { height: (8 + v) + '%' } }));
       const el = h('div', { class: 'audio ' + kind, dataset: { mid: m.row.id } },
-        h('button', { class: 'play', type: 'button', dataset: { act: 'play' }, 'aria-label': 'Play' }, icon('play', 18)),
-        h('div', { class: 'wave-wrap' }, kind === 'audio' ? h('div', { class: 'fname' }, icon('music', 13), ' ', p.name || 'Audio') : null,
+        h('button', { class: 'play', type: 'button', dataset: { act: 'play' }, 'aria-label': t('Play') }, icon('play', 18)),
+        h('div', { class: 'wave-wrap' }, kind === 'audio' ? h('div', { class: 'fname' }, icon('music', 13), ' ', p.name || t('Audio')) : null,
           h('div', { class: 'wave', style: { '--p': 0 } }, bars)),
         h('span', { class: 'dur' }, fmtDur(p.dur)), progress);
       return el;
@@ -511,8 +511,8 @@ export class ChatView {
     // document
     return h('div', { class: 'doc', dataset: { mid: m.row.id } },
       h('div', { class: 'doc-ic' }, icon('file', 22), h('small', null, (p.name || '').split('.').pop().slice(0, 4).toUpperCase())),
-      h('div', { class: 'doc-txt' }, h('b', null, p.name || 'Document'), h('small', null, fmtSize(p.size))),
-      progress || h('button', { class: 'icon-btn', type: 'button', dataset: { act: 'doc' }, 'aria-label': 'Download' }, icon('download', 20)));
+      h('div', { class: 'doc-txt' }, h('b', null, p.name || t('Document')), h('small', null, fmtSize(p.size))),
+      progress || h('button', { class: 'icon-btn', type: 'button', dataset: { act: 'doc' }, 'aria-label': t('Download') }, icon('download', 20)));
   }
 
   queueMedia(m, box, p) {
@@ -540,7 +540,7 @@ export class ChatView {
     } catch (e) {
       box.classList.remove('loading');
       box.querySelector('.dl')?.remove();
-      box.append(h('span', { class: 'dl err' }, e.message === 'expired' ? 'Media no longer available' : 'Tap to retry'));
+      box.append(h('span', { class: 'dl err' }, e.message === 'expired' ? t('Media no longer available') : t('Tap to retry')));
     }
   }
 
@@ -549,7 +549,7 @@ export class ChatView {
     box.dataset.loaded = '1'; box.classList.remove('loading');
     box.querySelector('.dl')?.remove();
     if (m.row.kind === 'image') {
-      const img = h('img', { src: url, alt: m.payload.t || 'Photo', decoding: 'async' });
+      const img = h('img', { src: url, alt: m.payload.t || t('Photo'), decoding: 'async' });
       img.onload = () => box.classList.add('ready');
       box.prepend(img);
     } else {
@@ -609,17 +609,17 @@ export class ChatView {
 
   gotoMsg(id) {
     const m = this.msgs.get(id);
-    if (!m?.el) return toast('The original message is further up');
+    if (!m?.el) return toast(t('The original message is further up'));
     m.el.scrollIntoView({ behavior: 'smooth', block: 'center' });
     m.el.classList.add('flash'); this.later(() => m.el?.classList.remove('flash'), 1400);
   }
 
   lightbox(m, src) {
     if (!src) return;
-    const s = sheet(h('div', { class: 'lightbox-inner' }, h('img', { src, alt: m.payload.t || 'Photo' }), m.payload.t ? h('p', null, m.payload.t) : null,
+    const s = sheet(h('div', { class: 'lightbox-inner' }, h('img', { src, alt: m.payload.t || t('Photo') }), m.payload.t ? h('p', null, m.payload.t) : null,
       h('div', { class: 'row-end' },
         h('button', { class: 'btn ghost', onclick: async () => downloadBlob(await fetchMedia(this.app, m), 'hush-photo.jpg') }, icon('download', 18), ' Save'),
-        h('button', { class: 'btn primary', onclick: () => s.close() }, 'Close'))), { cls: 'lightbox' });
+        h('button', { class: 'btn primary', onclick: () => s.close() }, t('Close')))), { cls: 'lightbox' });
   }
 
   async playAudio(m, el) {
@@ -637,13 +637,13 @@ export class ChatView {
         onState: (playing) => { btn.replaceChildren(icon(playing ? 'pause' : 'play', 18)); el.classList.toggle('playing', playing); },
         onEnd: () => { bars.forEach((b) => b.classList.remove('on')); dur.textContent = fmtDur(m.payload.m.dur); } });
       wave.onclick = (e) => { const r = wave.getBoundingClientRect(); app.seekAudio((e.clientX - r.left) / r.width); };
-    } catch (e) { el.classList.remove('loading'); toast(e.message === 'expired' ? 'This media is no longer available' : 'Could not load audio'); }
+    } catch (e) { el.classList.remove('loading'); toast(e.message === 'expired' ? t('This media is no longer available') : t('Could not load audio')); }
   }
 
   async openDoc(m, btn) {
     btn.disabled = true;
     try { downloadBlob(await fetchMedia(this.app, m), m.payload.m.name); }
-    catch (e) { toast(e.message === 'expired' ? 'This file is no longer available' : 'Download failed'); }
+    catch (e) { toast(e.message === 'expired' ? t('This file is no longer available') : t('Download failed')); }
     finally { btn.disabled = false; }
   }
 
@@ -658,18 +658,18 @@ export class ChatView {
     const close = () => { menu.remove(); back.remove(); anchor?.classList.remove('lifted'); };
     const act = (fn) => () => { close(); fn(); };
     const items = [
-      !dead && !m.pending && ['reply', 'Reply', act(() => this.startReply(id))],
-      !dead && p.t && ['copy', 'Copy', act(() => navigator.clipboard?.writeText(p.t).then(() => toast('Copied'), () => toast('Copy not allowed')))],
-      canEdit && ['edit', 'Edit', act(() => this.startEdit(id))],
-      !dead && !m.pending && ['forward', 'Forward', act(() => this.app.forward(m))],
-      !dead && ['star', star ? 'Unstar' : 'Star', act(() => this.toggleStar(m))],
-      mine && !m.pending && ['info', 'Info', act(() => this.info(m))],
-      ['trash', 'Delete for me', act(() => this.deleteForMe(m))],
-      mine && !m.row.deleted_at && !m.pending && ['trash', 'Delete for everyone', act(() => this.unsend(m)), 'danger'],
+      !dead && !m.pending && ['reply', t('Reply'), act(() => this.startReply(id))],
+      !dead && p.t && ['copy', t('Copy'), act(() => navigator.clipboard?.writeText(p.t).then(() => toast(t('Copied')), () => toast(t('Copy not allowed'))))],
+      canEdit && ['edit', t('Edit'), act(() => this.startEdit(id))],
+      !dead && !m.pending && ['forward', t('Forward'), act(() => this.app.forward(m))],
+      !dead && ['star', star ? t('Unstar') : t('Star'), act(() => this.toggleStar(m))],
+      mine && !m.pending && ['info', t('Info'), act(() => this.info(m))],
+      ['trash', t('Delete for me'), act(() => this.deleteForMe(m))],
+      mine && !m.row.deleted_at && !m.pending && ['trash', t('Delete for everyone'), act(() => this.unsend(m)), 'danger'],
     ].filter(Boolean);
     const react = !dead && !m.pending ? h('div', { class: 'react-bar' },
-      QUICK.map((e) => h('button', { type: 'button', class: m.reactions.get(this.app.me.id) === e ? 'on' : '', 'aria-label': 'React ' + e, onclick: act(() => this.react(m, e)) }, e)),
-      h('button', { type: 'button', class: 'more-emoji', 'aria-label': 'More reactions', onclick: act(() => {
+      QUICK.map((e) => h('button', { type: 'button', class: m.reactions.get(this.app.me.id) === e ? 'on' : '', 'aria-label': t('React ') + e, onclick: act(() => this.react(m, e)) }, e)),
+      h('button', { type: 'button', class: 'more-emoji', 'aria-label': t('More reactions'), onclick: act(() => {
         const s = sheet(emojiPicker((e) => { s.close(); this.react(m, e); }));
       }) }, icon('plus', 18))) : null;
     if (m.failed) items.splice(0, items.length, ['send', t('Retry'), act(() => this.app.retry(id))], ['trash', t('Delete'), act(() => this.app.discard(id)), 'danger']);
@@ -698,15 +698,15 @@ export class ChatView {
     const same = m.reactions.get(me) === e;
     if (same) m.reactions.delete(me); else m.reactions.set(me, e);
     this.renderReactions(m);
-    const t = this.app.sb.from('reactions');
+    const tbl = this.app.sb.from('reactions');
     const { error } = same
-      ? await t.delete().eq('message_id', m.row.id).eq('user_id', me)
-      : await t.upsert({ message_id: m.row.id, user_id: me, chat_id: this.chat.id, emoji: e });
-    if (error) toast('Could not save reaction');
+      ? await tbl.delete().eq('message_id', m.row.id).eq('user_id', me)
+      : await tbl.upsert({ message_id: m.row.id, user_id: me, chat_id: this.chat.id, emoji: e });
+    if (error) toast(t('Could not save reaction'));
   }
 
   reactionInfo(m) {
-    sheet(h('div', { class: 'dialog' }, h('h3', null, 'Reactions'),
+    sheet(h('div', { class: 'dialog' }, h('h3', null, t('Reactions')),
       h('div', { class: 'list' }, [...m.reactions].map(([uid, e]) => h('div', { class: 'list-item' }, avatar(this.app.nameOf(uid), this.app.avatarUrl(this.app.profiles.get(uid)), 36),
         h('div', { class: 'grow' }, uid === this.app.me.id ? 'You' : this.app.nameOf(uid)), h('span', { class: 'big-emoji' }, e))))));
   }
@@ -715,21 +715,21 @@ export class ChatView {
     const cur = this.flags.get(m.row.id);
     const f = await flagSet(m.row.id, this.chat.id, { star: !cur?.star, snippet: (m.payload?.t || mediaLabel(m.row.kind)).slice(0, 120), at: m.row.created_at, sender: m.row.sender_id });
     if (f.star || f.hidden) this.flags.set(m.row.id, f); else this.flags.delete(m.row.id);
-    toast(f.star ? 'Starred' : 'Unstarred'); haptic();
+    toast(f.star ? t('Starred') : t('Unstarred')); haptic();
     this.rerender(m);
   }
 
   async deleteForMe(m) {
     const f = await flagSet(m.row.id, this.chat.id, { hidden: true, at: m.row.created_at });
     this.flags.set(m.row.id, f);
-    this.rerender(m); haptic(); toast('Deleted for you');
+    this.rerender(m); haptic(); toast(t('Deleted for you'));
   }
 
   async unsend(m) {
-    const ok = await confirmDialog({ title: 'Delete for everyone?', text: 'Everyone in this chat will see “This message was deleted”.', ok: 'Delete', danger: true });
+    const ok = await confirmDialog({ title: t('Delete for everyone?'), text: t('Everyone in this chat will see “This message was deleted”.'), ok: t('Delete'), danger: true });
     if (!ok) return;
     const { error } = await this.app.sb.from('messages').update({ deleted_at: new Date().toISOString() }).eq('id', m.row.id).select().single();
-    if (error) return toast('Could not delete: ' + error.message);
+    if (error) return toast(t('Could not delete: {e}', { e: error.message }));
     if (m.row.media_path) this.app.purgeMedia([{ message_id: m.row.id, media_path: m.row.media_path }]);
     m.row = { ...m.row, deleted_at: new Date().toISOString(), ciphertext: '' }; m.deleted = true; m.reactions.clear();
     this.rerender(m); haptic(12);
@@ -738,26 +738,26 @@ export class ChatView {
   info(m) {
     const rows = [...m.receipts.values()];
     const members = rows.length ? rows : [];
-    sheet(h('div', { class: 'dialog' }, h('h3', null, 'Message info'),
+    sheet(h('div', { class: 'dialog' }, h('h3', null, t('Message info')),
       h('div', { class: 'info-bubble' }, m.payload?.t || mediaLabel(m.row.kind)),
-      h('div', { class: 'kv' }, h('span', null, 'Sent'), h('b', null, fmtFull(m.row.created_at))),
-      m.row.edited_at ? h('div', { class: 'kv' }, h('span', null, 'Edited'), h('b', null, fmtFull(m.row.edited_at))) : null,
+      h('div', { class: 'kv' }, h('span', null, t('Sent')), h('b', null, fmtFull(m.row.created_at))),
+      m.row.edited_at ? h('div', { class: 'kv' }, h('span', null, t('Edited')), h('b', null, fmtFull(m.row.edited_at))) : null,
       members.length ? members.map((r) => h('div', { class: 'info-rec' },
         h('div', { class: 'info-name' }, avatar(this.app.nameOf(r.user_id), this.app.avatarUrl(this.app.profiles.get(r.user_id)), 30), this.app.nameOf(r.user_id)),
         h('div', { class: 'kv' }, h('span', null, icon('checks', 14), ' Delivered'), h('b', null, fmtFull(r.delivered_at))),
-        h('div', { class: 'kv' }, h('span', { class: 'read-c' }, icon('checks', 14), ' Read'), h('b', null, fmtFull(r.read_at))))) : h('p', { class: 'muted' }, 'Not delivered yet.')));
+        h('div', { class: 'kv' }, h('span', { class: 'read-c' }, icon('checks', 14), ' Read'), h('b', null, fmtFull(r.read_at))))) : h('p', { class: 'muted' }, t('Not delivered yet.'))));
   }
 
   // ------------------------------------------------------------ composer
   buildComposer() {
-    const ta = this.input = h('textarea', { class: 'composer-input', rows: 1, placeholder: 'Message', 'aria-label': 'Message', enterkeyhint: 'send' });
-    const sendBtn = h('button', { class: 'send-btn', type: 'button', 'aria-label': 'Send' }, icon('mic', 22));
+    const ta = this.input = h('textarea', { class: 'composer-input', rows: 1, placeholder: t('Message'), 'aria-label': t('Message'), enterkeyhint: 'send' });
+    const sendBtn = h('button', { class: 'send-btn', type: 'button', 'aria-label': t('Send') }, icon('mic', 22));
     this.banner = h('div', { class: 'composer-banner', hidden: true });
     const fileIn = h('input', { type: 'file', hidden: true, multiple: true });
     const pickFiles = (accept, capture) => { fileIn.accept = accept; capture ? fileIn.setAttribute('capture', capture) : fileIn.removeAttribute('capture'); fileIn.click(); };
     fileIn.onchange = () => { const fs = [...fileIn.files]; fileIn.value = ''; if (fs.length) this.previewFiles(fs); };
     const grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(140, ta.scrollHeight) + 'px'; };
-    const refresh = () => { const has = ta.value.trim().length > 0 || this.editing; sendBtn.replaceChildren(icon(has ? (this.editing ? 'check' : 'send') : 'mic', 22)); sendBtn.classList.toggle('is-send', !!has); sendBtn.setAttribute('aria-label', has ? 'Send' : 'Record voice note'); };
+    const refresh = () => { const has = ta.value.trim().length > 0 || this.editing; sendBtn.replaceChildren(icon(has ? (this.editing ? 'check' : 'send') : 'mic', 22)); sendBtn.classList.toggle('is-send', !!has); sendBtn.setAttribute('aria-label', has ? t('Send') : t('Record voice note')); };
     ta.addEventListener('input', () => { grow(); refresh(); if (ta.value) this.sendTyping?.(); this.sendDraft?.(); });
     ta.addEventListener('blur', () => { if (this.lastDraft) this.hideMyDraft(); });
     ta.addEventListener('focus', () => { if (ta.value) this.sendDraft?.(); });
@@ -768,7 +768,7 @@ export class ChatView {
     ta.addEventListener('paste', (e) => { const fs = [...(e.clipboardData?.files || [])]; if (fs.length) { e.preventDefault(); this.previewFiles(fs); } });
     sendBtn.onclick = () => { if (ta.value.trim() || this.editing) this.submit(); else this.record(); };
     this.refreshSend = () => { grow(); refresh(); };
-    const emojiBtn = iconBtn('smile', 'Emoji', () => {
+    const emojiBtn = iconBtn('smile', t('Emoji'), () => {
       if (this.emojiOpen) { this.emojiOpen.remove(); this.emojiOpen = null; return; }
       this.emojiOpen = h('div', { class: 'composer-emoji glass' }, emojiPicker((e) => {
         const s = ta.selectionStart ?? ta.value.length; ta.value = ta.value.slice(0, s) + e + ta.value.slice(ta.selectionEnd ?? s);
@@ -776,12 +776,12 @@ export class ChatView {
       }));
       this.composerWrap.prepend(this.emojiOpen);
     });
-    const attach = iconBtn('clip', 'Attach', () => {
+    const attach = iconBtn('clip', t('Attach'), () => {
       const s = sheet(h('div', { class: 'attach-grid' },
-        attachItem('image', 'Photo & video', 'grad-a', () => { s.close(); pickFiles('image/*,video/*'); }),
-        attachItem('camera', 'Camera', 'grad-b', () => { s.close(); pickFiles('image/*', 'environment'); }),
-        attachItem('music', 'Audio', 'grad-c', () => { s.close(); pickFiles('audio/*'); }),
-        attachItem('file', 'Document', 'grad-d', () => { s.close(); pickFiles('*/*'); })));
+        attachItem('image', t('Photo & video'), 'grad-a', () => { s.close(); pickFiles('image/*,video/*'); }),
+        attachItem('camera', t('Camera'), 'grad-b', () => { s.close(); pickFiles('image/*', 'environment'); }),
+        attachItem('music', t('Audio'), 'grad-c', () => { s.close(); pickFiles('audio/*'); }),
+        attachItem('file', t('Document'), 'grad-d', () => { s.close(); pickFiles('*/*'); })));
     });
     this.recBar = h('div', { class: 'rec-bar', hidden: true });
     const row = h('div', { class: 'composer-row' }, h('div', { class: 'composer-pill glass' }, emojiBtn, ta, attach), sendBtn);
@@ -803,7 +803,7 @@ export class ChatView {
     this.editing = null;
     this.replyTo = m;
     this.banner.hidden = false;
-    this.banner.replaceChildren(icon('reply', 16), h('div', { class: 'grow' }, h('b', null, m.row.sender_id === this.app.me.id ? 'You' : this.app.nameOf(m.row.sender_id)), h('span', null, snippet(m))), iconBtn('x', 'Cancel reply', () => this.clearBanner()));
+    this.banner.replaceChildren(icon('reply', 16), h('div', { class: 'grow' }, h('b', null, m.row.sender_id === this.app.me.id ? 'You' : this.app.nameOf(m.row.sender_id)), h('span', null, snippet(m))), iconBtn('x', t('Cancel reply'), () => this.clearBanner()));
     this.input.focus();
   }
 
@@ -811,7 +811,7 @@ export class ChatView {
     const m = this.msgs.get(id); if (!m) return;
     this.replyTo = null; this.editing = m;
     this.banner.hidden = false;
-    this.banner.replaceChildren(icon('edit', 16), h('div', { class: 'grow' }, h('b', null, 'Edit message'), h('span', null, 'You can edit for 2 minutes after sending')), iconBtn('x', 'Cancel edit', () => this.clearBanner()));
+    this.banner.replaceChildren(icon('edit', 16), h('div', { class: 'grow' }, h('b', null, t('Edit message')), h('span', null, t('You can edit for 2 minutes after sending'))), iconBtn('x', t('Cancel edit'), () => this.clearBanner()));
     this.input.value = m.payload.t; this.refreshSend(); this.input.focus();
   }
 
@@ -819,8 +819,8 @@ export class ChatView {
     const text = this.input.value.trim();
     if (this.editing) {
       const m = this.editing;
-      if (!text) return toast('Message cannot be empty');
-      if (Date.now() - new Date(m.row.created_at) >= EDIT_WINDOW) { this.clearBanner(); return toast('The 2-minute edit window has passed'); }
+      if (!text) return toast(t('Message cannot be empty'));
+      if (Date.now() - new Date(m.row.created_at) >= EDIT_WINDOW) { this.clearBanner(); return toast(t('The 2-minute edit window has passed')); }
       if (text !== m.payload.t) {
         const ok = await this.app.edit(this.chat.id, m, text);
         if (ok) { m.row = ok; m.payload = { ...m.payload, t: text }; this.rerender(m); }
@@ -870,28 +870,28 @@ export class ChatView {
     for (const [i, f] of files.entries()) {
       try {
         const kind = kindOf(f);
-        const t = i === 0 ? caption : '';
+        const cap = i === 0 ? caption : '';
         let blob = f, meta = { name: f.name, mime: f.type || 'application/octet-stream' };
         if (kind === 'image') { const c = await compressImage(f); blob = c.blob; Object.assign(meta, { w: c.w, h: c.h, th: c.th, mime: blob.type || 'image/jpeg' }); }
         else if (kind === 'video') Object.assign(meta, await videoInfo(f));
         else if (kind === 'audio') meta.dur = await audioDuration(f);
-        await this.app.send(this.chat.id, kind, { t, m: meta }, { blob });
-      } catch (e) { console.warn(e); toast('Could not send ' + f.name); }
+        await this.app.send(this.chat.id, kind, { t: cap, m: meta }, { blob });
+      } catch (e) { console.warn(e); toast(t('Could not send {name}', { name: f.name })); }
     }
   }
 
   async record() {
-    if (!recorderSupported()) return toast('Voice notes need HTTPS and microphone access');
+    if (!recorderSupported()) return toast(t('Voice notes need HTTPS and microphone access'));
     if (this.recorder) return;
     const time = h('span', { class: 'rec-time' }, '0:00');
     const lv = h('div', { class: 'rec-wave' });
     this.recBar.hidden = false;
     this.recBar.replaceChildren(h('span', { class: 'rec-dot' }), time, lv,
-      iconBtn('trash', 'Cancel recording', () => { this.recorder?.cancel(); this.recorder = null; this.recBar.hidden = true; haptic(10); }),
-      h('button', { class: 'send-btn is-send', type: 'button', 'aria-label': 'Send voice note', onclick: async () => {
+      iconBtn('trash', t('Cancel recording'), () => { this.recorder?.cancel(); this.recorder = null; this.recBar.hidden = true; haptic(10); }),
+      h('button', { class: 'send-btn is-send', type: 'button', 'aria-label': t('Send voice note'), onclick: async () => {
         const r = this.recorder; this.recorder = null; this.recBar.hidden = true;
         const { blob, dur, wave } = await r.stop();
-        if (dur < 0.7) return toast('Hold on — that was too short');
+        if (dur < 0.7) return toast(t('Hold on — that was too short'));
         this.app.send(this.chat.id, 'voice', { t: '', m: { name: 'voice-note', mime: blob.type, dur, wave } }, { blob });
       } }, icon('send', 22)));
     try {
@@ -904,7 +904,7 @@ export class ChatView {
       haptic(15);
     } catch (e) {
       this.recBar.hidden = true; this.recorder = null;
-      toast(e.name === 'NotAllowedError' ? 'Microphone permission denied' : 'Could not start recording');
+      toast(e.name === 'NotAllowedError' ? t('Microphone permission denied') : t('Could not start recording'));
     }
   }
 
@@ -997,17 +997,17 @@ export class ChatView {
     const others = ms.filter((m) => m.uid !== this.app.me.id);
     const blocks = [];
     for (const o of others) {
-      if (!o.jwk) { blocks.push(h('p', { class: 'muted' }, `${this.app.nameOf(o.uid)} has not set up encryption yet.`)); continue; }
+      if (!o.jwk) { blocks.push(h('p', { class: 'muted' }, t('{name} has not set up encryption yet.', { name: this.app.nameOf(o.uid) }))); continue; }
       const { safetyNumber } = await import('./crypto.js');
       const groups = await safetyNumber(this.app.me.id, meJwk, o.uid, o.jwk);
       blocks.push(h('div', { class: 'safety' }, h('b', null, this.app.nameOf(o.uid)),
-        h('div', { class: 'safety-grid', 'aria-label': 'Safety number' }, groups.map((g, i) => h('span', { style: { '--i': i } }, g)))));
+        h('div', { class: 'safety-grid', 'aria-label': t('Safety number') }, groups.map((g, i) => h('span', { style: { '--i': i } }, g)))));
     }
     sheet(h('div', { class: 'dialog' },
       h('div', { class: 'shield-hero' }, icon('shield', 40)),
-      h('h3', null, 'End-to-end encrypted'),
-      h('p', { class: 'muted' }, `Messages, photos, voice notes and files in this chat are locked on your device before they leave it. Only the people in this chat can unlock them — not ${CONFIG.APP_NAME}, not Supabase. Calls are encrypted peer-to-peer.`),
-      h('p', { class: 'muted small' }, 'To verify, compare these numbers with the other person in person or on a call. If they match, nobody is in the middle.'),
+      h('h3', null, t('End-to-end encrypted')),
+      h('p', { class: 'muted' }, t('Messages, photos, voice notes and files in this chat are locked on your device before they leave it. Only the people in this chat can unlock them — not {app}, not Supabase. Calls are encrypted peer-to-peer.', { app: CONFIG.APP_NAME })),
+      h('p', { class: 'muted small' }, t('To verify, compare these numbers with the other person in person or on a call. If they match, nobody is in the middle.')),
       blocks));
   }
 
@@ -1036,7 +1036,7 @@ function attachItem(ic, label, cls, fn) {
 }
 
 export function mediaLabel(kind) {
-  return { image: '📷 Photo', video: '🎬 Video', audio: '🎵 Audio', voice: '🎙️ Voice message', doc: '📄 Document' }[kind] || 'Message';
+  return { image: t('📷 Photo'), video: t('🎬 Video'), audio: t('🎵 Audio'), voice: t('🎙️ Voice message'), doc: t('📄 Document') }[kind] || t('Message');
 }
 function snippet(m) {
   const p = m.payload || {};

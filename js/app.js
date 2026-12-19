@@ -88,7 +88,7 @@ class App {
     if (this.starting) return; this.starting = true;
     try {
       this.me = session.user;
-      root.replaceChildren(h('div', { class: 'splash' }, h('div', { class: 'logo-orb' }), h('p', { class: 'muted' }, 'Unlocking your chats…')));
+      root.replaceChildren(h('div', { class: 'splash' }, h('div', { class: 'logo-orb' }), h('p', { class: 'muted' }, t('Unlocking your chats…'))));
       const { data: prof, error } = await this.sb.from('profiles').select('*').eq('id', this.me.id).maybeSingle();
       if (error) throw error;
       this.profile = prof || { id: this.me.id };
@@ -100,7 +100,7 @@ class App {
       await this.enterApp();
     } catch (e) {
       console.error(e);
-      root.replaceChildren(h('div', { class: 'center-card glass' }, h('h2', null, 'Could not connect'), h('p', { class: 'muted' }, String(e.message || e)),
+      root.replaceChildren(h('div', { class: 'center-card glass' }, h('h2', null, t('Could not connect')), h('p', { class: 'muted' }, String(e.message || e)),
         h('button', { class: 'btn primary', onclick: () => location.reload() }, 'Retry')));
     } finally { this.starting = false; }
   }
@@ -184,18 +184,18 @@ class App {
 
   newDeviceNotice() {
     const s = sheet(h('div', { class: 'dialog' }, h('div', { class: 'shield-hero' }, icon('lock', 36)),
-      h('h3', null, 'New device, new keys'),
-      h('p', null, 'You signed in on a new device (or cleared this browser). For your security, a fresh encryption key was created here.'),
-      h('p', { class: 'muted' }, 'Messages sent before now were locked to your old device, so they can’t be read here — just like WhatsApp without a backup. New messages work normally. Your contacts will see that your security code changed.'),
-      h('div', { class: 'row-end' }, h('button', { class: 'btn primary', onclick: () => s.close() }, 'Got it'))));
+      h('h3', null, t('New device, new keys')),
+      h('p', null, t('You signed in on a new device (or cleared this browser). For your security, a fresh encryption key was created here.')),
+      h('p', { class: 'muted' }, t('Messages sent before now were locked to your old device, so they can’t be read here — just like WhatsApp without a backup. New messages work normally. Your contacts will see that your security code changed.')),
+      h('div', { class: 'row-end' }, h('button', { class: 'btn primary', onclick: () => s.close() }, t('Got it')))));
   }
   replacedNotice(k) {
     const s = sheet(h('div', { class: 'dialog' }, h('div', { class: 'shield-hero' }, icon('shield', 36)),
-      h('h3', null, 'Your account is active on another device'),
-      h('p', { class: 'muted' }, `${CONFIG.APP_NAME} works on one device at a time. New messages are being encrypted for your other device, so this one can’t read them.`),
+      h('h3', null, t('Your account is active on another device')),
+      h('p', { class: 'muted' }, t('{app} works on one device at a time. New messages are being encrypted for your other device, so this one can’t read them.', { app: CONFIG.APP_NAME })),
       h('div', { class: 'row-end' },
-        h('button', { class: 'btn ghost', onclick: () => { s.close(); this.signOut(); } }, 'Sign out here'),
-        h('button', { class: 'btn primary', onclick: async () => { await this.sb.from('profiles').update({ current_key_id: k.kid }).eq('id', this.me.id); this.profile.current_key_id = k.kid; s.close(); toast('This device is now active'); } }, 'Use this device'))));
+        h('button', { class: 'btn ghost', onclick: () => { s.close(); this.signOut(); } }, t('Sign out here')),
+        h('button', { class: 'btn primary', onclick: async () => { await this.sb.from('profiles').update({ current_key_id: k.kid }).eq('id', this.me.id); this.profile.current_key_id = k.kid; s.close(); toast(t('This device is now active')); } }, t('Use this device')))));
   }
 
   // ---------------------------------------------------------------- keys / members / decrypt
@@ -256,11 +256,11 @@ class App {
     if (data) this.profiles.set(uid, data);
     return data;
   }
-  nameOf(uid) { if (uid === this.me?.id) return 'You'; const p = this.profiles.get(uid); return p?.display_name || (p?.username ? '@' + p.username : 'Someone'); }
-  myName() { return this.profile?.display_name || this.profile?.username || 'Someone'; }
+  nameOf(uid) { if (uid === this.me?.id) return 'You'; const p = this.profiles.get(uid); return p?.display_name || (p?.username ? '@' + p.username : t('Someone')); }
+  myName() { return this.profile?.display_name || this.profile?.username || t('Someone'); }
   hueOf(uid) { let x = 0; for (const c of uid || '') x = (x * 33 + c.charCodeAt(0)) >>> 0; return x % 360; }
   avatarUrl(p) { return p?.avatar_path ? this.sb.storage.from('avatars').getPublicUrl(p.avatar_path).data.publicUrl : null; }
-  chatName(c) { return c.is_group ? (c.title || 'Group') : this.nameOf(c.peer_id); }
+  chatName(c) { return c.is_group ? (c.title || t('Group')) : this.nameOf(c.peer_id); }
 
   // ---------------------------------------------------------------- sending
   async send(chatId, kind, payload, { blob = null, replyTo = null } = {}) {
@@ -273,7 +273,7 @@ class App {
       catch (e) { members = this.memberCache.get(chatId)?.list; if (!members) throw e; }
       const recipients = this.recipientsFor(members);
       const missing = members.filter((m) => !m.pub && m.uid !== this.me.id);
-      if (missing.length) toast(`${missing.map((m) => this.nameOf(m.uid)).join(', ')} hasn't set up ${CONFIG.APP_NAME} on a device yet and won't be able to read this.`, 4500);
+      if (missing.length) toast(t('{names} hasn’t set up {app} on a device yet and won’t be able to read this.', { names: missing.map((m) => this.nameOf(m.uid)).join(', '), app: CONFIG.APP_NAME }), 4500);
       const now = new Date().toISOString();
       const localRow = { id, chat_id: chatId, sender_id: this.me.id, kind, created_at: now, reply_to: replyTo, media_size: blob?.size || null, keys: {}, media_path: null };
       view()?.addLocal(localRow, payload);
@@ -295,7 +295,7 @@ class App {
       return id;
     } catch (err) {
       console.warn('send failed', err);
-      if (!item?.row) { view()?.removeLocal(id); toast('Could not encrypt the message: ' + (err.message || err)); }
+      if (!item?.row) { view()?.removeLocal(id); toast(t('Could not encrypt the message: {e}', { e: err.message || err })); }
     }
   }
 
@@ -382,11 +382,11 @@ class App {
       const payload = { ...m.payload, t: text };
       const e = await E2E.encryptMessage({ chatId, msgId: m.row.id, payload, senderPriv: this.priv, senderKid: this.kid, recipients });
       const { data, error } = await this.sb.from('messages').update({ ciphertext: e.ciphertext, iv: e.iv, keys: e.keys }).eq('id', m.row.id).select().single();
-      if (error || !data) { toast(/2 minutes|window/.test(error?.message || '') || !data ? 'The 2-minute edit window has passed' : 'Edit failed: ' + error.message); return null; }
+      if (error || !data) { toast(/2 minutes|window/.test(error?.message || '') || !data ? t('The 2-minute edit window has passed') : t('Edit failed: {e}', { e: error.message })); return null; }
       this.decCache.set(data.id + '|' + (data.edited_at || ''), { payload });
       haptic(8);
       return data;
-    } catch (err) { toast('Edit failed'); return null; }
+    } catch (err) { toast(t('Edit failed')); return null; }
   }
 
   async forward(m) {
@@ -398,13 +398,13 @@ class App {
       if (m.payload.m?.p2p) return toast(t('Big files sent directly can’t be forwarded'));
       if (m.payload.m) {
         try { const { fetchMedia } = await import('./media.js'); blob = await fetchMedia(this, m); }
-        catch { return toast('This media is no longer available to forward'); }
+        catch { return toast(t('This media is no longer available to forward')); }
       }
       const payload = { t: m.payload.t || '', fw: true, m: m.payload.m ? { ...m.payload.m, k: undefined, iv: undefined } : undefined };
       for (const cid of picked) await this.send(cid, m.row.kind, payload, { blob });
-      toast(`Forwarded to ${picked.size} chat${picked.size > 1 ? 's' : ''}`);
+      toast(t('Forwarded to {n} chat(s)', { n: picked.size }));
     } }, icon('forward', 18), ' Forward');
-    const s = sheet(h('div', { class: 'dialog' }, h('h3', null, 'Forward to…'),
+    const s = sheet(h('div', { class: 'dialog' }, h('h3', null, t('Forward to…')),
       h('div', { class: 'list pick' }, list.map((c) => {
         const cb = h('input', { type: 'checkbox', 'aria-label': this.chatName(c), onchange: () => { cb.checked ? picked.add(c.id) : picked.delete(c.id); go.disabled = !picked.size; } });
         return h('label', { class: 'list-item' }, avatar(this.chatName(c), c.is_group ? null : this.avatarUrl(this.profiles.get(c.peer_id)), 38), h('div', { class: 'grow' }, this.chatName(c)), cb);
@@ -543,14 +543,14 @@ class App {
   renderBlocked(reason) {
     root.replaceChildren(h('main', { class: 'auth' }, h('div', { class: 'auth-card glass blocked-card' },
       h('div', { class: 'shield-hero danger' }, icon('lock', 36)),
-      h('h2', null, 'This account is blocked'),
-      h('p', { class: 'muted' }, `Your ${CONFIG.APP_NAME} account has been blocked by the ${CONFIG.APP_NAME} team, so you can't send or receive messages right now.`),
-      reason ? h('p', { class: 'blocked-reason' }, h('b', null, 'Reason: '), reason) : null,
-      h('p', { class: 'small muted' }, 'If you think this is a mistake, write to the Grievance Officer: ', h('a', { href: 'mailto:' + CONFIG.GRIEVANCE_EMAIL }, CONFIG.GRIEVANCE_EMAIL), '. You can still ask for your data to be deleted.'),
+      h('h2', null, t('This account is blocked')),
+      h('p', { class: 'muted' }, t('Your {app} account has been blocked by the {app} team, so you can’t send or receive messages right now.', { app: CONFIG.APP_NAME })),
+      reason ? h('p', { class: 'blocked-reason' }, h('b', null, t('Reason:') + ' '), reason) : null,
+      h('p', { class: 'small muted' }, t('If you think this is a mistake, write to the Grievance Officer: '), h('a', { href: 'mailto:' + CONFIG.GRIEVANCE_EMAIL }, CONFIG.GRIEVANCE_EMAIL), t('. You can still ask for your data to be deleted.')),
       h('p', { class: 'small muted', lang: 'gu' }, 'તમારું એકાઉન્ટ બ્લોક કરવામાં આવ્યું છે. ભૂલ લાગે તો ઉપરના ઈમેલ પર લખો.'),
       h('div', { class: 'row-end' },
-        h('a', { class: 'btn ghost', href: 'privacy.html', target: '_blank', rel: 'noopener' }, 'Privacy policy'),
-        h('button', { class: 'btn primary', onclick: async () => { await this.sb.auth.signOut().catch(() => {}); this.teardown(); this.renderAuth(); } }, 'Sign out')))));
+        h('a', { class: 'btn ghost', href: 'privacy.html', target: '_blank', rel: 'noopener' }, t('Privacy policy')),
+        h('button', { class: 'btn primary', onclick: async () => { await this.sb.auth.signOut().catch(() => {}); this.teardown(); this.renderAuth(); } }, t('Sign out'))))));
   }
 
   // ---------------------------------------------------------------- notifications & sounds
@@ -581,7 +581,7 @@ class App {
     a.onplay = () => owner.onState(true);
     a.onpause = () => owner.onState(false);
     a.onended = () => { owner.onState(false); owner.onEnd(); this.audioOwner = null; };
-    a.play().catch(() => toast('Tap again to play'));
+    a.play().catch(() => toast(t('Tap again to play')));
   }
   toggleAudio() { const a = this.audio; if (!a) return; a.paused ? a.play() : a.pause(); }
   seekAudio(f) { const a = this.audio; if (a && isFinite(a.duration)) a.currentTime = Math.max(0, Math.min(1, f)) * a.duration; }
@@ -594,8 +594,8 @@ class App {
 
   // ---------------------------------------------------------------- AUTH SCREENS
   renderAuth() {
-    const email = h('input', { class: 'field', type: 'email', autocomplete: 'email', placeholder: 'you@example.com', 'aria-label': 'Email', required: true });
-    const pass = h('input', { class: 'field', type: 'password', autocomplete: 'current-password', placeholder: 'Password (min 8 characters)', 'aria-label': 'Password', minlength: 8 });
+    const email = h('input', { class: 'field', type: 'email', autocomplete: 'email', placeholder: 'you@example.com', 'aria-label': t('Email'), required: true });
+    const pass = h('input', { class: 'field', type: 'password', autocomplete: 'current-password', placeholder: t('Password (min 8 characters)'), 'aria-label': t('Password'), minlength: 8 });
     const agree = h('input', { type: 'checkbox' });
     const msg = h('p', { class: 'auth-msg', role: 'alert' });
     let mode = 'signin';
@@ -606,19 +606,19 @@ class App {
       pass.hidden = m === 'code';
       pass.autocomplete = m === 'signup' ? 'new-password' : 'current-password';
       consent.hidden = m === 'signin';
-      submit.textContent = m === 'signin' ? 'Sign in' : m === 'signup' ? 'Create account' : 'Email me a code';
+      submit.textContent = m === 'signin' ? t('Sign in') : m === 'signup' ? t('Create account') : t('Email me a code');
       msg.textContent = '';
     };
     const tabs = h('div', { class: 'seg', role: 'tablist' },
-      h('button', { type: 'button', dataset: { m: 'signin' }, onclick: () => setMode('signin') }, 'Sign in'),
-      h('button', { type: 'button', dataset: { m: 'signup' }, onclick: () => setMode('signup') }, 'Create account'),
-      h('button', { type: 'button', dataset: { m: 'code' }, onclick: () => setMode('code') }, 'Email code'));
-    const submit = h('button', { class: 'btn primary wide', type: 'submit' }, 'Sign in');
+      h('button', { type: 'button', dataset: { m: 'signin' }, onclick: () => setMode('signin') }, t('Sign in')),
+      h('button', { type: 'button', dataset: { m: 'signup' }, onclick: () => setMode('signup') }, t('Create account')),
+      h('button', { type: 'button', dataset: { m: 'code' }, onclick: () => setMode('code') }, t('Email code')));
+    const submit = h('button', { class: 'btn primary wide', type: 'submit' }, t('Sign in'));
     const form = h('form', { class: 'auth-form', onsubmit: async (e) => {
       e.preventDefault(); msg.textContent = '';
       const em = email.value.trim().toLowerCase();
       if (!em) return;
-      if (mode !== 'signin' && !agree.checked) { msg.textContent = 'Please read the privacy notice and tick “I agree” to continue.'; consent.classList.add('shake'); setTimeout(() => consent.classList.remove('shake'), 400); return; }
+      if (mode !== 'signin' && !agree.checked) { msg.textContent = t(t('Please read the privacy notice and tick “I agree” to continue.')); consent.classList.add('shake'); setTimeout(() => consent.classList.remove('shake'), 400); return; }
       if (mode !== 'signin') localStorage.setItem('hush.consent', JSON.stringify({ v: CONFIG.PRIVACY_VERSION, at: new Date().toISOString() }));
       submit.disabled = true;
       try {
@@ -626,10 +626,10 @@ class App {
           const { error } = await this.sb.auth.signInWithPassword({ email: em, password: pass.value });
           if (error) throw error;
         } else if (mode === 'signup') {
-          if (pass.value.length < 8) throw new Error('Use at least 8 characters for your password.');
+          if (pass.value.length < 8) throw new Error(t('Use at least 8 characters for your password.'));
           const { data, error } = await this.sb.auth.signUp({ email: em, password: pass.value, options: { emailRedirectTo: location.origin + location.pathname } });
           if (error) throw error;
-          if (!data.session) msg.textContent = 'Check your inbox and tap the confirmation link, then sign in here.';
+          if (!data.session) msg.textContent = t(t('Check your inbox and tap the confirmation link, then sign in here.'));
         } else {
           const { error } = await this.sb.auth.signInWithOtp({ email: em, options: { emailRedirectTo: location.origin + location.pathname, shouldCreateUser: true } });
           if (error) throw error;
@@ -640,27 +640,27 @@ class App {
     } }, email, pass, submit, msg);
     root.replaceChildren(h('main', { class: 'auth' },
       h('div', { class: 'auth-card glass' },
-        h('div', { class: 'brand' }, h('div', { class: 'logo-orb' }), h('div', null, h('h1', null, CONFIG.APP_NAME), h('p', { class: 'muted' }, 'Private chat, beautifully simple.'))),
+        h('div', { class: 'brand' }, h('div', { class: 'logo-orb' }), h('div', null, h('h1', null, CONFIG.APP_NAME), h('p', { class: 'muted' }, t('Private chat, beautifully simple.')))),
         h('ul', { class: 'perks' },
-          h('li', null, icon('lock', 16), ' End-to-end encrypted messages, media & calls'),
-          h('li', null, icon('shield', 16), ' No ads. No tracking. Media auto-deletes from the server')),
+          h('li', null, icon('lock', 16), ' ' + t('End-to-end encrypted messages, media & calls')),
+          h('li', null, icon('shield', 16), ' ' + t('No ads. No tracking. Media auto-deletes from the server'))),
         tabs, form, consent,
-        h('p', { class: 'small muted center' }, h('a', { href: 'privacy.html' }, 'Privacy policy'), ' · ', h('button', { class: 'linkish', type: 'button', onclick: () => applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark') }, 'Light / dark')))));
+        h('p', { class: 'small muted center' }, h('a', { href: 'privacy.html' }, t('Privacy policy')), ' · ', h('button', { class: 'linkish', type: 'button', onclick: () => applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark') }, t('Light / dark'))))));
     setMode('signin');
   }
 
   renderOtp(em) {
-    const code = h('input', { class: 'field otp', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 10, placeholder: '••••••', 'aria-label': 'Code from email' });
+    const code = h('input', { class: 'field otp', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 10, placeholder: '••••••', 'aria-label': t('Code from email') });
     const msg = h('p', { class: 'auth-msg', role: 'alert' });
     root.replaceChildren(h('main', { class: 'auth' }, h('div', { class: 'auth-card glass' },
-      h('h2', null, 'Check your email'),
-      h('p', { class: 'muted' }, `We sent a sign-in link and code to ${em}. Tap the link, or type the code here.`),
+      h('h2', null, t('Check your email')),
+      h('p', { class: 'muted' }, t('We sent a sign-in link and code to {email}. Tap the link, or type the code here.', { email: em })),
       h('form', { class: 'auth-form', onsubmit: async (e) => {
         e.preventDefault();
         const { error } = await this.sb.auth.verifyOtp({ email: em, token: code.value.trim(), type: 'email' });
         if (error) msg.textContent = error.message;
-      } }, code, h('button', { class: 'btn primary wide', type: 'submit' }, 'Verify'), msg),
-      h('button', { class: 'btn ghost wide', onclick: () => this.renderAuth() }, 'Back'))));
+      } }, code, h('button', { class: 'btn primary wide', type: 'submit' }, t('Verify')), msg),
+      h('button', { class: 'btn ghost wide', onclick: () => this.renderAuth() }, t('Back')))));
   }
 
   renderProfileSetup() {
@@ -668,9 +668,9 @@ class App {
     const needConsent = !p.consent_at;
     const pre = (() => { try { return JSON.parse(localStorage.getItem('hush.consent')); } catch { return null; } })();
     const agree = h('input', { type: 'checkbox', checked: !!pre });
-    const uname = h('input', { class: 'field', placeholder: 'username', value: p.username || (this.me.email || '').split('@')[0].toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 20), 'aria-label': 'Username', autocapitalize: 'off', spellcheck: false });
-    const dname = h('input', { class: 'field', placeholder: 'Your name', value: p.display_name || '', maxlength: 40, 'aria-label': 'Display name' });
-    const about = h('input', { class: 'field', placeholder: 'About (optional)', value: p.about || 'Hey there! I’m on ' + CONFIG.APP_NAME, maxlength: 140, 'aria-label': 'About' });
+    const uname = h('input', { class: 'field', placeholder: 'username', value: p.username || (this.me.email || '').split('@')[0].toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 20), 'aria-label': t('Username'), autocapitalize: 'off', spellcheck: false });
+    const dname = h('input', { class: 'field', placeholder: t('Your name'), value: p.display_name || '', maxlength: 40, 'aria-label': t('Display name') });
+    const about = h('input', { class: 'field', placeholder: t('About (optional)'), value: p.about || t('Hey there! I’m on {app}', { app: CONFIG.APP_NAME }), maxlength: 140, 'aria-label': t('About') });
     const msg = h('p', { class: 'auth-msg', role: 'alert' });
     let avatarBlob = null;
     const av = h('div', { class: 'avatar-pick' }, avatar(dname.value || uname.value, this.avatarUrl(p), 96));
@@ -680,12 +680,12 @@ class App {
       const url = URL.createObjectURL(avatarBlob);
       av.replaceChildren(h('div', { class: 'avatar', style: { width: '96px', height: '96px' } }, h('img', { src: url, alt: '' })));
     } });
-    const save = h('button', { class: 'btn primary wide', type: 'submit' }, 'Continue');
+    const save = h('button', { class: 'btn primary wide', type: 'submit' }, t('Continue'));
     root.replaceChildren(h('main', { class: 'auth' }, h('form', { class: 'auth-card glass', onsubmit: async (e) => {
       e.preventDefault(); msg.textContent = '';
       const u = uname.value.trim().toLowerCase();
-      if (!/^[a-z0-9_]{3,20}$/.test(u)) { msg.textContent = 'Username: 3–20 characters, letters a–z, numbers or _'; return; }
-      if (needConsent && !agree.checked) { msg.textContent = 'Please tick “I agree” to continue.'; return; }
+      if (!/^[a-z0-9_]{3,20}$/.test(u)) { msg.textContent = t(t('Username: 3–20 characters, letters a–z, numbers or _')); return; }
+      if (needConsent && !agree.checked) { msg.textContent = t(t('Please tick “I agree” to continue.')); return; }
       save.disabled = true;
       try {
         let avatar_path = p.avatar_path || null;
@@ -698,16 +698,16 @@ class App {
         const patch = { username: u, display_name: dname.value.trim() || u, about: about.value.trim(), avatar_path };
         if (needConsent) Object.assign(patch, { consent_version: CONFIG.PRIVACY_VERSION, consent_at: new Date().toISOString() });
         const { data, error } = await this.sb.from('profiles').update(patch).eq('id', this.me.id).select().single();
-        if (error) throw error.code === '23505' ? new Error('That username is taken — try another.') : error;
+        if (error) throw error.code === '23505' ? new Error(t('That username is taken — try another.')) : error;
         this.profile = data; localStorage.removeItem('hush.consent');
         await this.enterApp();
       } catch (err) { msg.textContent = err.message || String(err); }
       finally { save.disabled = false; }
     } },
-    h('h2', null, 'Set up your profile'),
-    h('p', { class: 'muted' }, 'People can find you by your username or email.'),
-    h('button', { type: 'button', class: 'avatar-btn', onclick: () => fileIn.click(), 'aria-label': 'Choose profile photo' }, av, h('span', { class: 'small muted' }, 'Add photo (optional)')), fileIn,
-    h('label', { class: 'lbl' }, 'Username', uname), h('label', { class: 'lbl' }, 'Name', dname), h('label', { class: 'lbl' }, 'About', about),
+    h('h2', null, t('Set up your profile')),
+    h('p', { class: 'muted' }, t('People can find you by your username or email.')),
+    h('button', { type: 'button', class: 'avatar-btn', onclick: () => fileIn.click(), 'aria-label': t('Choose profile photo') }, av, h('span', { class: 'small muted' }, t('Add photo (optional)'))), fileIn,
+    h('label', { class: 'lbl' }, t('Username'), uname), h('label', { class: 'lbl' }, t('Name'), dname), h('label', { class: 'lbl' }, t('About'), about),
     needConsent ? consentBlock(agree) : null, save, msg)));
   }
 
@@ -1292,11 +1292,11 @@ class App {
 
   // ---------------------------------------------------------------- NEW CHAT / GROUP
   newChat() {
-    const q = h('input', { class: 'field', type: 'search', placeholder: 'Username or exact email', 'aria-label': 'Find people', autocapitalize: 'off' });
+    const q = h('input', { class: 'field', type: 'search', placeholder: t('Username or exact email'), 'aria-label': t('Find people'), autocapitalize: 'off' });
     const results = h('div', { class: 'list' });
     const run = debounce(async () => {
       const v = q.value.trim();
-      if (v.length < 3) { results.replaceChildren(h('p', { class: 'muted small pad' }, 'Type at least 3 letters of a username, or a full email address.')); return; }
+      if (v.length < 3) { results.replaceChildren(h('p', { class: 'muted small pad' }, t('Type at least 3 letters of a username, or a full email address.'))); return; }
       const { data, error } = await this.sb.rpc('find_users', { q: v });
       if (error) return results.replaceChildren(h('p', { class: 'muted pad' }, error.message));
       results.replaceChildren(...(data.length ? data.map((u) => h('button', { class: 'list-item', type: 'button', onclick: async () => {
@@ -1304,11 +1304,11 @@ class App {
         if (e2) return toast(e2.message);
         this.profiles.set(u.id, { ...this.profiles.get(u.id), ...u });
         s.close(); await this.loadChats(); this.openChat(cid);
-      } }, avatar(u.display_name || u.username, this.avatarUrl(u), 42), h('div', { class: 'grow' }, h('b', null, u.display_name || u.username), h('small', { class: 'muted block' }, '@' + u.username + (u.about ? ' · ' + u.about : ''))))) : [h('p', { class: 'muted pad' }, 'Nobody found. Ask them to join and set a username.')]));
+      } }, avatar(u.display_name || u.username, this.avatarUrl(u), 42), h('div', { class: 'grow' }, h('b', null, u.display_name || u.username), h('small', { class: 'muted block' }, '@' + u.username + (u.about ? ' · ' + u.about : ''))))) : [h('p', { class: 'muted pad' }, t('Nobody found. Ask them to join and set a username.'))]));
     }, 300);
     q.addEventListener('input', run);
-    const s = sheet(h('div', { class: 'dialog' }, h('h3', null, 'New chat'), q,
-      h('button', { class: 'list-item accent', type: 'button', onclick: () => { s.close(); this.newGroup(); } }, h('div', { class: 'avatar group-av' }, icon('users', 22)), h('div', { class: 'grow' }, h('b', null, 'New group'), h('small', { class: 'muted block' }, 'With people you already chat with'))),
+    const s = sheet(h('div', { class: 'dialog' }, h('h3', null, t('New chat')), q,
+      h('button', { class: 'list-item accent', type: 'button', onclick: () => { s.close(); this.newGroup(); } }, h('div', { class: 'avatar group-av' }, icon('users', 22)), h('div', { class: 'grow' }, h('b', null, t('New group')), h('small', { class: 'muted block' }, t('With people you already chat with')))),
       results));
     run();
   }
@@ -1316,19 +1316,19 @@ class App {
   newGroup() {
     const contacts = [...this.chats.values()].filter((c) => !c.is_group && c.peer_id).map((c) => c.peer_id);
     const picked = new Set();
-    const title = h('input', { class: 'field', placeholder: 'Group name', maxlength: 60, 'aria-label': 'Group name' });
+    const title = h('input', { class: 'field', placeholder: t('Group name'), maxlength: 60, 'aria-label': t('Group name') });
     const go = h('button', { class: 'btn primary', onclick: async () => {
-      if (!title.value.trim()) return toast('Give the group a name');
-      if (!picked.size) return toast('Pick at least one person');
+      if (!title.value.trim()) return toast(t('Give the group a name'));
+      if (!picked.size) return toast(t('Pick at least one person'));
       const { data: cid, error } = await this.sb.rpc('create_group', { p_title: title.value.trim(), p_members: [...picked] });
       if (error) return toast(error.message);
       s.close(); await this.loadChats(); this.openChat(cid);
-    } }, 'Create group');
-    const s = sheet(h('div', { class: 'dialog' }, h('h3', null, 'New group'), title,
+    } }, t('Create group'));
+    const s = sheet(h('div', { class: 'dialog' }, h('h3', null, t('New group')), title,
       contacts.length ? h('div', { class: 'list pick' }, contacts.map((uid) => {
         const cb = h('input', { type: 'checkbox', 'aria-label': this.nameOf(uid), onchange: () => cb.checked ? picked.add(uid) : picked.delete(uid) });
         return h('label', { class: 'list-item' }, avatar(this.nameOf(uid), this.avatarUrl(this.profiles.get(uid)), 38), h('div', { class: 'grow' }, this.nameOf(uid)), cb);
-      })) : h('p', { class: 'muted' }, 'Start a 1:1 chat first — groups can include people you already chat with.'),
+      })) : h('p', { class: 'muted' }, t('Start a 1:1 chat first — groups can include people you already chat with.')),
       h('div', { class: 'row-end' }, go)));
   }
 
@@ -1408,20 +1408,20 @@ class App {
   }
 
   pushSettingItem() {
-    const label = { on: 'On', off: 'Off', blocked: 'Blocked in browser', unsupported: 'Not supported here' };
-    const st = h('small', null, label[pushState()] || 'Off');
+    const label = { on: t('On'), off: t('Off'), blocked: t('Blocked in browser'), unsupported: t('Not supported here') };
+    const st = h('small', null, label[pushState()] || t('Off'));
     const sw = h('span', { class: 'switch' + (pushState() === 'on' ? ' on' : ''), role: 'switch', 'aria-checked': String(pushState() === 'on') });
     const item = h('button', { class: 'set-item push-item', type: 'button', onclick: async () => {
       item.disabled = true;
       try {
-        if (pushState() === 'on') { await disablePush(this.sb); toast('Push notifications off for this device'); }
-        else { await enablePush(this.sb); toast('Push notifications on — you will be notified even when Vayro is closed'); }
+        if (pushState() === 'on') { await disablePush(this.sb); toast(t('Push notifications off for this device')); }
+        else { await enablePush(this.sb); toast(t('Push notifications on — you will be notified even when Vayro is closed')); }
       } catch (e) { toast(e.message || String(e), 4500); }
       finally {
-        item.disabled = false; st.textContent = label[pushState()] || 'Off';
+        item.disabled = false; st.textContent = label[pushState()] || t('Off');
         sw.classList.toggle('on', pushState() === 'on'); sw.setAttribute('aria-checked', String(pushState() === 'on'));
       }
-    } }, icon('info', 20), h('span', null, 'Push notifications', h('small', { class: 'block muted' }, 'Shows who wrote, never the message')), st, sw);
+    } }, icon('info', 20), h('span', null, t('Push notifications'), h('small', { class: 'block muted' }, t('Shows who wrote, never the message'))), st, sw);
     if (!pushAvailable()) item.disabled = pushState() === 'unsupported';
     return item;
   }
@@ -1430,27 +1430,27 @@ class App {
     const was = this.profile;
     this.view?.destroy(); this.view = null;
     this.renderProfileSetup();
-    const back = h('button', { class: 'btn ghost wide', type: 'button', onclick: () => { this.profile = was; this.renderShell(); this.loadChats(); } }, 'Cancel');
+    const back = h('button', { class: 'btn ghost wide', type: 'button', onclick: () => { this.profile = was; this.renderShell(); this.loadChats(); } }, t('Cancel'));
     root.querySelector('form')?.append(back);
-    root.querySelector('h2').textContent = 'Edit profile';
+    root.querySelector('h2').textContent = t('Edit profile');
     this.enterApp = this.enterAppAfterEdit;
   }
   async enterAppAfterEdit() {
     delete this.enterApp; // restore prototype method
     this.profiles.set(this.me.id, this.profile);
-    this.renderShell(); await this.loadChats(); toast('Profile saved');
+    this.renderShell(); await this.loadChats(); toast(t('Profile saved'));
   }
 
   async showStarred(chatId) {
     const all = (await S.flagsAll()).filter((f) => f.star && (!chatId || f.chatId === chatId)).sort((a, b) => (b.at || '').localeCompare(a.at || ''));
-    const s = sheet(h('div', { class: 'dialog' }, h('h3', null, 'Starred messages'),
+    const s = sheet(h('div', { class: 'dialog' }, h('h3', null, t('Starred messages')),
       all.length ? h('div', { class: 'list' }, all.map((f) => h('button', { class: 'list-item', type: 'button', onclick: () => { s.close(); this.openChat(f.chatId); } },
         icon('star', 18, 'star-ic'), h('div', { class: 'grow' }, h('b', null, this.nameOf(f.sender)), h('small', { class: 'muted block' }, f.snippet)), h('small', { class: 'muted' }, fmtListTime(f.at))))) :
-        h('p', { class: 'muted' }, 'Long-press any message and tap Star to keep it here. Stars stay on this device only.')));
+        h('p', { class: 'muted' }, t('Long-press any message and tap Star to keep it here. Stars stay on this device only.'))));
   }
 
   async exportData() {
-    toast('Preparing your data…');
+    toast(t('Preparing your data…'));
     try {
       const { data: prof } = await this.sb.from('profiles').select('*').eq('id', this.me.id).single();
       const { data: keys } = await this.sb.from('device_keys').select('id,public_key,created_at').eq('user_id', this.me.id);
@@ -1479,15 +1479,15 @@ class App {
         on_this_device: { starred: (await S.flagsAll()).filter((f) => f.star) },
       };
       downloadBlob(new Blob([JSON.stringify(out, null, 2)], { type: 'application/json' }), `hush-my-data-${new Date().toISOString().slice(0, 10)}.json`);
-    } catch (e) { toast('Export failed: ' + (e.message || e)); }
+    } catch (e) { toast(t('Export failed: {e}', { e: e.message || e })); }
   }
 
   async deleteAccount() {
-    const ok = await confirmDialog({ title: 'Delete account and all data?',
-      text: 'This permanently deletes your profile, your keys, every message you sent, your reactions and all files you uploaded. It cannot be undone. Type DELETE to confirm. · આ પાછું લાવી શકાશે નહીં.',
-      ok: 'Delete forever', danger: true, input: { placeholder: 'DELETE', match: 'DELETE', label: 'Type DELETE' } });
+    const ok = await confirmDialog({ title: t('Delete account and all data?'),
+      text: t('This permanently deletes your profile, your keys, every message you sent, your reactions and all files you uploaded. It cannot be undone. Type DELETE to confirm. · આ પાછું લાવી શકાશે નહીં.'),
+      ok: t('Delete forever'), danger: true, input: { placeholder: 'DELETE', match: 'DELETE', label: 'Type DELETE' } });
     if (!ok) return;
-    toast('Deleting…', 8000);
+    toast(t('Deleting…'), 8000);
     try {
       const { data: files, error } = await this.sb.rpc('my_media_paths');
       if (error) throw error;
@@ -1503,8 +1503,8 @@ class App {
       await S.wipeAll();
       Object.keys(localStorage).filter((k) => k.startsWith('hush.')).forEach((k) => localStorage.removeItem(k));
       await this.sb.auth.signOut().catch(() => {});
-      root.replaceChildren(h('main', { class: 'auth' }, h('div', { class: 'auth-card glass center' }, h('h2', null, 'Your account was deleted'), h('p', { class: 'muted' }, 'All your data has been removed. Thank you for using ' + CONFIG.APP_NAME + '.'), h('button', { class: 'btn primary', onclick: () => location.reload() }, 'Done'))));
-    } catch (e) { toast('Delete failed: ' + (e.message || e), 6000); }
+      root.replaceChildren(h('main', { class: 'auth' }, h('div', { class: 'auth-card glass center' }, h('h2', null, t('Your account was deleted')), h('p', { class: 'muted' }, t('All your data has been removed. Thank you for using {app}.', { app: CONFIG.APP_NAME })), h('button', { class: 'btn primary', onclick: () => location.reload() }, t('Done')))));
+    } catch (e) { toast(t('Delete failed: {e}', { e: e.message || e }), 6000); }
   }
 
   signOut() {
@@ -1516,12 +1516,12 @@ class App {
       if (wipe) { await S.wipeAll(); Object.keys(localStorage).filter((k) => k.startsWith('hush.')).forEach((k) => localStorage.removeItem(k)); }
       this.renderAuth();
     };
-    const sh = sheet(h('div', { class: 'dialog' }, h('h3', null, 'Sign out?'),
-      h('p', { class: 'muted' }, 'Keep: your encryption key stays on this device so your chats are readable when you sign back in. Wipe: removes the key and cached media — use this on a shared device (old messages will no longer be readable anywhere except a device that still has its key).'),
+    const sh = sheet(h('div', { class: 'dialog' }, h('h3', null, t('Sign out?')),
+      h('p', { class: 'muted' }, t('Keep: your encryption key stays on this device so your chats are readable when you sign back in. Wipe: removes the key and cached media — use this on a shared device (old messages will no longer be readable anywhere except a device that still has its key).')),
       h('div', { class: 'row-end wrap' },
-        h('button', { class: 'btn ghost', onclick: () => sh.close() }, 'Cancel'),
-        h('button', { class: 'btn danger', onclick: () => go(true) }, 'Sign out & wipe'),
-        h('button', { class: 'btn primary', onclick: () => go(false) }, 'Sign out'))));
+        h('button', { class: 'btn ghost', onclick: () => sh.close() }, t('Cancel')),
+        h('button', { class: 'btn danger', onclick: () => go(true) }, t('Sign out & wipe')),
+        h('button', { class: 'btn primary', onclick: () => go(false) }, t('Sign out')))));
   }
 }
 
