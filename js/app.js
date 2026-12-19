@@ -390,7 +390,7 @@ class App {
   }
 
   async forward(m) {
-    const list = [...this.chats.values()];
+    const list = this.visibleChats();
     const picked = new Set();
     const go = h('button', { class: 'btn primary', disabled: true, onclick: async () => {
       s.close();

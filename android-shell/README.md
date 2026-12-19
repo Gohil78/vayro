@@ -6,6 +6,9 @@ to web users; GitHub Pages keeps serving the root as before.
 - `capacitor.config.json` — app id `com.gohil78.vayro`, name Vayro, origin `https://localhost`.
 - `scripts/prepare-www.sh` — copies the root web files into `www/` (skips android-shell, tests, screens, supabase, docs, zips).
 - `scripts/make-icons.sh` — launcher icons + splash from `icons/android/ic_launcher_foreground.png` on black (falls back to `icons/icon-512.png`).
+- `VayroNativePlugin.java` — `window.Capacitor.Plugins.VayroNative`: notifications, status-bar colours per theme, `keepAlive` (TransferService foreground service + wake/wifi locks during big transfers), and `fileOpen/fileWrite/fileClose` that stream big received files into Downloads/Vayro (resumable).
+- `VayroMessagingService.java` — FCM service (replaces the push plugin's) that shows data-only pushes when the app is closed; muted chats skipped, hidden chats generic.
+- `@capacitor/push-notifications` — native push token; needs `android/app/google-services.json` (repo file or `GOOGLE_SERVICES_JSON` secret, see main README).
 - `android/app/src/main/java/com/gohil78/vayro/MainActivity.java` — black system bars, back = web history then leave, blob/data downloads saved to Downloads/Vayro, http downloads via DownloadManager. Camera/mic permission prompts, file pickers and external links are handled by Capacitor.
 
 ## Build
