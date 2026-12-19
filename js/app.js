@@ -1,9 +1,10 @@
 // Vayro — app shell: auth, consent, profile, chat list, settings, sending,
 // device keys, realtime subscriptions, offline outbox, storage hygiene.
 import { CONFIG } from '../config.js';
-import { getClient, configured, chOpts, isNetworkError } from './supa.js';
+import { getClient, configured, chOpts, isNetworkError, isAuthError } from './supa.js';
 import { h, $, icon, iconBtn, toast, haptic, sheet, confirmDialog, fmtListTime, fmtFull, fmtSize, avatar, uuid, debounce, downloadBlob } from './util.js';
 import * as E2E from './crypto.js';
+import { t, LANGS, getLang, setLang } from './i18n.js';
 import * as S from './store.js';
 import { uploadEncrypted, compressImage } from './media.js';
 import { ChatView, mediaLabel } from './chatview.js';
@@ -258,8 +259,7 @@ class App {
       let members;
       try { members = await this.members(chatId, !navigator.onLine ? false : Date.now() - (this.memberCache.get(chatId)?.at || 0) > 15e3); }
       catch (e) { members = this.memberCache.get(chatId)?.list; if (!members) throw e; }
-      const recipients = members.filter((m) => m.pub).map((m) => ({ uid: m.uid, kid: m.kid, pub: m.pub }));
-      if (!recipients.some((r) => r.uid === this.me.id)) recipients.push({ uid: this.me.id, kid: this.kid, pub: this.pubs.get(this.kid).pub });
+      const recipients = this.recipientsFor(members);
       const missing = members.filter((m) => !m.pub && m.uid !== this.me.id);
       if (missing.length) toast(`${missing.map((m) => this.nameOf(m.uid)).join(', ')} hasn't set up ${CONFIG.APP_NAME} on a device yet and won't be able to read this.`, 4500);
       const now = new Date().toISOString();
@@ -282,8 +282,25 @@ class App {
       await this.deliver(item);
     } catch (err) {
       console.warn('send failed', err);
-      if (!item?.row) { view()?.markFailed(id); toast('Could not encrypt the message: ' + (err.message || err)); }
+      if (!item?.row) { view()?.removeLocal(id); toast('Could not encrypt the message: ' + (err.message || err)); }
     }
+  }
+
+  // Who a message is encrypted for. BUG FIX (messages "disappearing" for the
+  // sender): the sender's own copy used to be wrapped only for the account's
+  // *active* key (profiles.current_key_id). When the same account was also
+  // opened on another device (e.g. the Android app and the website each make
+  // their own key), the sending device could not decrypt its own messages any
+  // more once its in-memory cache was gone, so they turned into "can't be
+  // decrypted" bubbles. Now the sending device always gets its own copy too.
+  recipientsFor(members) {
+    const me = this.me.id;
+    const myPub = this.pubs.get(this.kid).pub;
+    const r = members.filter((m) => m.pub).map((m) => ({ uid: m.uid, kid: m.kid, pub: m.pub }));
+    const mine = r.find((x) => x.uid === me);
+    if (!mine) r.push({ uid: me, kid: this.kid, pub: myPub });
+    else if (mine.kid !== this.kid) r.push({ uid: me, slot: me + '#' + this.kid, kid: this.kid, pub: myPub });
+    return r;
   }
 
   async deliver(item) {
@@ -299,15 +316,37 @@ class App {
       view()?.markSent(item.id, data);
       haptic(5);
     } catch (err) {
-      if (isNetworkError(err)) {
-        await S.outboxPut({ id: item.id, chatId: item.chatId, at: item.at, row: item.row, path: item.path, data: item.uploaded ? null : item.data, uploaded: !!item.uploaded });
-        view()?.markQueued(item.id);
-      } else {
-        await S.outboxDel(item.id);
+      // BUG FIX: an expired session (phone asleep / app in background for an
+      // hour) used to count as a hard failure, and the bubble was removed —
+      // the message silently "disappeared". Refresh the session and retry once;
+      // anything else is kept in the outbox (queued or failed + Retry), never dropped.
+      if (!item.retried && isAuthError(err)) {
+        item.retried = true;
+        await this.sb.auth.refreshSession().catch(() => {});
+        return this.deliver(item);
+      }
+      const soft = isNetworkError(err) || isAuthError(err);
+      await S.outboxPut({ id: item.id, chatId: item.chatId, at: item.at, row: item.row, path: item.path, data: item.uploaded ? null : item.data, uploaded: !!item.uploaded, failed: !soft, error: soft ? null : String(err.message || err) });
+      if (soft) view()?.markQueued(item.id);
+      else {
         view()?.markFailed(item.id);
-        toast('Message not sent: ' + (err.message || 'error'));
+        toast(/blocked/i.test(err.message || '') ? t('You can’t message this contact.') : t('Message not sent: {e}', { e: err.message || 'error' }));
       }
     }
+  }
+
+  async retry(id) {
+    const it = (await S.outboxAll()).find((i) => i.id === id);
+    if (!it) return;
+    it.failed = false;
+    await S.outboxPut(it);
+    if (this.view?.chat.id === it.chatId) this.view.markQueued(id);
+    await this.deliver({ ...it });
+  }
+
+  async discard(id) {
+    await S.outboxDel(id);
+    this.view?.removeLocal(id);
   }
 
   async flushOutbox() {
@@ -317,6 +356,7 @@ class App {
       const items = await S.outboxAll();
       for (const it of items.sort((a, b) => a.at.localeCompare(b.at))) {
         if (!navigator.onLine) break;
+        if (it.failed) continue;
         await this.deliver({ ...it });
       }
     } finally { this.flushing = false; }
@@ -325,7 +365,7 @@ class App {
   async edit(chatId, m, text) {
     try {
       const members = await this.members(chatId, true);
-      const recipients = members.filter((x) => x.pub).map((x) => ({ uid: x.uid, kid: x.kid, pub: x.pub }));
+      const recipients = this.recipientsFor(members);
       const payload = { ...m.payload, t: text };
       const e = await E2E.encryptMessage({ chatId, msgId: m.row.id, payload, senderPriv: this.priv, senderKid: this.kid, recipients });
       const { data, error } = await this.sb.from('messages').update({ ciphertext: e.ciphertext, iv: e.iv, keys: e.keys }).eq('id', m.row.id).select().single();
@@ -419,8 +459,11 @@ class App {
   deliveredSoon = debounce(() => this.sb.rpc('mark_delivered', { p_chat: null }), 300);
 
   async onMessageUpdate(row) {
+    // Realtime UPDATE payloads can leave out large unchanged columns (TOAST),
+    // e.g. when only media_purged / deleted_at changes. Merge instead of
+    // replacing, so the ciphertext we already have is never lost.
     const c = this.chats.get(row.chat_id);
-    if (c?.last?.id === row.id) { const d = await this.decrypt(row); c.last = row; c.lastPayload = d.payload; c.lastErr = d.err; this.renderChatItem(c); }
+    if (c?.last?.id === row.id) { const merged = { ...c.last, ...row }; const d = await this.decrypt(merged); c.last = merged; c.lastPayload = d.payload; c.lastErr = d.err; this.renderChatItem(c); }
     this.view?.onUpdate(row);
   }
 
@@ -433,7 +476,7 @@ class App {
     const seen = () => this.sb.from('profiles').update({ last_seen: new Date().toISOString() }).eq('id', me).then(() => {}, () => {});
     this.onVis = () => {
       if (document.hidden) { ch.untrack().catch(() => {}); seen(); }
-      else { track(); seen(); this.flushOutbox(); if (this.view) this.markRead(this.view.chat.id); }
+      else { this.sb.auth.startAutoRefresh?.(); track(); seen(); this.flushOutbox(); if (this.view) this.markRead(this.view.chat.id); }
     };
     document.addEventListener('visibilitychange', this.onVis);
     this.intervals.push(setInterval(() => { if (!document.hidden) seen(); }, 120e3));

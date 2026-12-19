@@ -1,6 +1,7 @@
 // One open conversation: windowed message list, composer, menus, media,
 // typing indicator and presence. destroy() releases everything it created.
 import { CONFIG } from '../config.js';
+import { t } from './i18n.js';
 import { chOpts } from './supa.js';
 import { h, icon, iconBtn, toast, haptic, sheet, confirmDialog, fmtTime, fmtDay, fmtLastSeen, fmtFull, fmtSize, fmtDur, avatar, downloadBlob, throttle, isTouch } from './util.js';
 import { emojiPicker, QUICK, pushRecent } from './emoji.js';
@@ -198,7 +199,7 @@ export class ChatView {
         if (ms.some((m) => m.row.id === item.id)) continue;
         const row = { ...item.row, created_at: item.at };
         const d = await this.app.decrypt(row);
-        ms.push({ row, payload: d.payload, err: d.err, receipts: new Map(), reactions: new Map(), urls: [], pending: true, queued: true });
+        ms.push({ row, payload: d.payload, err: d.err, receipts: new Map(), reactions: new Map(), urls: [], pending: !item.failed, queued: !item.failed, failed: !!item.failed });
       }
       const unread = this.chat.unread || 0;
       this.appendMany(ms, unread);
@@ -296,8 +297,9 @@ export class ChatView {
 
   async onUpdate(row) {
     const m = this.msgs.get(row.id); if (!m) return;
-    const d = await this.app.decrypt(row);
-    m.row = row; m.payload = d.payload; m.err = d.err; m.deleted = d.deleted;
+    const merged = { ...m.row, ...row };   // keep columns the realtime payload left out
+    const d = await this.app.decrypt(merged);
+    m.row = merged; m.payload = d.payload; m.err = d.err; m.deleted = d.deleted;
     if (m.deleted) m.reactions.clear();
     this.rerender(m);
   }
@@ -344,8 +346,10 @@ export class ChatView {
     if (serverRow) m.row = { ...m.row, ...serverRow };
     this.rerender(m);
   }
-  markQueued(id) { const m = this.msgs.get(id); if (!m) return; m.queued = true; m.progress = null; this.rerender(m); }
-  markFailed(id) {
+  markQueued(id) { const m = this.msgs.get(id); if (!m) return; m.pending = true; m.queued = true; m.failed = false; m.progress = null; this.rerender(m); }
+  /** Not sent (server refused). The bubble stays with a Retry option; it never vanishes. */
+  markFailed(id) { const m = this.msgs.get(id); if (!m) return; m.pending = false; m.queued = false; m.failed = true; m.progress = null; this.rerender(m); }
+  removeLocal(id) {
     const m = this.msgs.get(id); if (!m) return;
     this.releaseMsg(m); this.msgs.delete(id); this.list = this.list.filter((x) => x !== id);
   }
@@ -398,7 +402,8 @@ export class ChatView {
   }
 
   ticks(m) {
-    if (m.pending) return h('span', { class: 'ticks', title: m.queued ? 'Waiting for network' : 'Sending' }, icon('clock', 13));
+    if (m.failed) return h('span', { class: 'ticks failed', title: t('Not sent — tap and hold to retry') }, icon('info', 14));
+    if (m.pending) return h('span', { class: 'ticks', title: m.queued ? t('Waiting for network') : t('Sending') }, icon('clock', 13));
     const recips = Math.max(0, (this.chat.member_count || 2) - 1);
     const rs = [...m.receipts.values()];
     const all = (k) => rs.length >= recips && rs.length > 0 && rs.every((r) => r[k]);
@@ -601,7 +606,8 @@ export class ChatView {
       h('button', { type: 'button', class: 'more-emoji', 'aria-label': 'More reactions', onclick: act(() => {
         const s = sheet(emojiPicker((e) => { s.close(); this.react(m, e); }));
       }) }, icon('plus', 18))) : null;
-    const menu = h('div', { class: 'msg-menu glass', role: 'menu' }, react,
+    if (m.failed) items.splice(0, items.length, ['send', t('Retry'), act(() => this.app.retry(id))], ['trash', t('Delete'), act(() => this.app.discard(id)), 'danger']);
+    const menu = h('div', { class: 'msg-menu glass', role: 'menu' }, m.failed ? null : react,
       h('div', { class: 'menu-items' }, items.map(([ic, label, fn, cls]) => h('button', { type: 'button', role: 'menuitem', class: cls || '', onclick: fn }, icon(ic, 18), h('span', null, label)))));
     const back = h('div', { class: 'menu-back', onclick: close });
     document.addEventListener('keydown', function esc(e) { if (e.key === 'Escape') { close(); document.removeEventListener('keydown', esc); } });

@@ -277,6 +277,7 @@ code { background: var(--glass-3); padding: 1px 6px; border-radius: 6px; }
 .edited { font-style: italic; }
 .ticks { display: inline-flex; }
 .ticks.read { color: var(--read); opacity: 1; }
+.ticks.failed { color: var(--danger); opacity: 1; }
 .star-ic { color: #ffd166; fill: #ffd166; }
 .fw { font-size: 12px; font-style: italic; opacity: .8; display: flex; align-items: center; gap: 4px; margin-bottom: 2px; }
 .quote { display: grid; text-align: left; width: 100%; margin: 2px 0 6px; padding: 6px 10px; border-radius: 14px; border-left: 3px solid var(--accent-2); background: rgba(0, 0, 0, .14); font-size: 13px; }

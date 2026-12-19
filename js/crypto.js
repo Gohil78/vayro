@@ -74,10 +74,13 @@ export async function encryptMessage({ chatId, msgId, payload, senderPriv, sende
     cekKey, te.encode(JSON.stringify(payload)));
   const keys = {};
   for (const r of recipients) {
+    // slot = user id, or "uid#kid" for an extra copy (the sender's own device
+    // when the account's active key is on another device).
+    const slot = r.slot || r.uid;
     const wk = await wrapKey(senderPriv, r.pub, chatId, `${senderKid}>${r.kid}@${chatId}`);
     const wiv = rand(12);
-    const w = await subtle.encrypt({ name: 'AES-GCM', iv: wiv, additionalData: te.encode(msgId + '|' + r.uid) }, wk, cek);
-    keys[r.uid] = { w: toB64(w), iv: toB64(wiv), kid: r.kid };
+    const w = await subtle.encrypt({ name: 'AES-GCM', iv: wiv, additionalData: te.encode(msgId + '|' + slot) }, wk, cek);
+    keys[slot] = { w: toB64(w), iv: toB64(wiv), kid: r.kid };
   }
   cek.fill(0);
   return { ciphertext: toB64(ct), iv: toB64(iv), keys };
@@ -95,13 +98,16 @@ export class DecryptError extends Error {
  * @param {CryptoKey} senderPub  public key of row.sender_kid
  */
 export async function decryptMessage(row, myUid, myKid, myPriv, senderPub) {
-  const entry = row.keys && row.keys[myUid];
+  let slot = myUid;
+  let entry = row.keys && row.keys[myUid];
+  const alt = row.keys && row.keys[myUid + '#' + myKid];
+  if (alt && (!entry || entry.kid !== myKid)) { entry = alt; slot = myUid + '#' + myKid; }
   if (!entry) throw new DecryptError('nokey');
   if (entry.kid !== myKid) throw new DecryptError('otherdevice');
   if (!senderPub) throw new DecryptError('nosender');
   try {
     const wk = await wrapKey(myPriv, senderPub, row.chat_id, `${myKid}<${row.sender_kid}@${row.chat_id}`);
-    const cek = await subtle.decrypt({ name: 'AES-GCM', iv: fromB64(entry.iv), additionalData: te.encode(row.id + '|' + myUid) }, wk, fromB64(entry.w));
+    const cek = await subtle.decrypt({ name: 'AES-GCM', iv: fromB64(entry.iv), additionalData: te.encode(row.id + '|' + slot) }, wk, fromB64(entry.w));
     const cekKey = await subtle.importKey('raw', cek, 'AES-GCM', false, ['decrypt']);
     const pt = await subtle.decrypt({ name: 'AES-GCM', iv: fromB64(row.iv), additionalData: te.encode(row.chat_id + '|' + row.id) }, cekKey, fromB64(row.ciphertext));
     return JSON.parse(td.decode(pt));
