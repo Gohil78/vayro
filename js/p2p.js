@@ -25,7 +25,8 @@ import { toB64 } from './crypto.js';
 export const P2P_MIN = CONFIG.MAX_UPLOAD_MB * 1024 * 1024;
 const CHUNK = 256 * 1024;           // DataChannel message size
 const BLOCK = 4 * 1024 * 1024;      // read from disk 4 MB at a time
-const HIGH = 16 * 1024 * 1024;      // keep the channel buffer this full
+const HIGH = 8 * 1024 * 1024;       // keep the channel buffer this full
+const MAXQ = 15 * 1024 * 1024;      // Chrome refuses send() above 16 MB queued
 const LOW = 4 * 1024 * 1024;        // bufferedAmountLowThreshold
 const WINDOW = 64 * 1024 * 1024;    // max bytes in flight (sent, not yet on the receiver's disk)
 const ACK_EVERY = 4 * 1024 * 1024;
@@ -44,7 +45,8 @@ function waitIce(pc, ms = 3500) {
     pc.addEventListener('icegatheringstatechange', on);
   });
 }
-const opfsOK = () => !!(navigator.storage?.getDirectory && self.FileSystemFileHandle && 'createSyncAccessHandle' in FileSystemFileHandle.prototype && self.Worker);
+// createSyncAccessHandle only exists inside workers, so it is probed there (OpfsWriter.open falls back to memory).
+const opfsOK = () => !!(navigator.storage?.getDirectory && self.FileSystemFileHandle && self.Worker);
 
 // ---------------------------------------------------------------- writers
 class NativeWriter {
@@ -258,8 +260,13 @@ export class P2P {
         const end = Math.min(file.size, s.sent + BLOCK);
         const buf = new Uint8Array(await file.slice(s.sent, end).arrayBuffer());
         if (s.dc?.readyState !== 'open') break;
-        for (let o = 0; o < buf.length; o += s.chunk) s.dc.send(buf.subarray(o, Math.min(buf.length, o + s.chunk)));
-        s.sent = end;
+        let o = 0;
+        while (o < buf.length && s.dc.bufferedAmount + s.chunk <= MAXQ) {
+          const part = buf.subarray(o, Math.min(buf.length, o + s.chunk));
+          s.dc.send(part); o += part.length;
+        }
+        s.sent += o;
+        if (o < buf.length) break;   // queue full: continue on bufferedamountlow
       }
       if (s.sent >= file.size && !s.endSent && s.dc?.readyState === 'open') { s.endSent = true; s.dc.send(JSON.stringify({ t: 'end', size: file.size })); }
     } catch (e) {
@@ -277,7 +284,13 @@ export class P2P {
     dc.onopen = async () => {
       try {
         s.writer = makeWriter();
-        const have = await s.writer.open(rec);
+        let have;
+        try { have = await s.writer.open(rec); }
+        catch (e) {
+          if (!(s.writer instanceof OpfsWriter)) throw e;
+          console.warn('OPFS unavailable, receiving into memory', e);
+          s.writer.w?.terminate(); s.writer = new MemWriter(); have = await s.writer.open(rec);
+        }
         if (have > rec.size) throw new Error('local file is larger than expected');
         s.written = have; s.lastAck = have; rec.done = have; s.lastB = have; s.lastT = Date.now();
         clearTimeout(s.connectTimer);
@@ -292,10 +305,11 @@ export class P2P {
         return;
       }
       const u8 = new Uint8Array(e.data);
+      const n = u8.byteLength;   // read before write(): the OPFS writer transfers (detaches) the buffer
       s.chain = s.chain.then(async () => {
         if (s.dead) return;
         await s.writer.write(u8);
-        s.written += u8.byteLength; rec.done = s.written;
+        s.written += n; rec.done = s.written;
         if (s.written - s.lastAck >= ACK_EVERY) { s.lastAck = s.written; if (dc.readyState === 'open') dc.send(JSON.stringify({ t: 'ack', n: s.written })); this.speed(s); this.update(rec); this.save(); }
       }).catch((err) => { console.warn('p2p write', err); rec.note = String(err.message || err); this.drop(s, 'write'); });
     };
@@ -315,6 +329,7 @@ export class P2P {
   dropId(id) { const s = this.sess.get(id); if (s) this.drop(s, 'replaced', true); }
   drop(s, why, quiet = false) {
     if (s.dead) return; s.dead = true;
+    if (!['done', 'replaced'].includes(why) && s.rec.status !== 'done') console.warn('p2p drop', s.role, why);
     clearTimeout(s.connectTimer); clearTimeout(s.dct);
     if (this.sess.get(s.rec.id) === s) this.sess.delete(s.rec.id);
     try { s.dc && (s.dc.onmessage = s.dc.onclose = s.dc.onopen = s.dc.onbufferedamountlow = null); s.dc?.close(); } catch {}
