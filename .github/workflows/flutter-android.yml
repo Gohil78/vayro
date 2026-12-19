@@ -1,0 +1,143 @@
+name: Flutter Android APK
+
+# Builds the native Flutter app (app_flutter/) into a release APK.
+# - Every push to main that touches app_flutter/ builds it and uploads the APK
+#   as a workflow artifact (Actions → this run → "vayro-flutter-apk").
+# - To replace the public download (releases/latest/download/vayro.apk) with
+#   the Flutter app, run this workflow by hand (Actions → Flutter Android APK →
+#   Run workflow) with "publish" ticked. Do that only when you are ready to
+#   switch, and then disable the old "Android APK" workflow so it does not
+#   publish the Capacitor app over it again.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'app_flutter/**'
+      - '.github/workflows/flutter-android.yml'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish as the "latest" release (vayro.apk). Needs the signing secrets.'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: flutter-android-apk
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      HAS_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+    defaults:
+      run:
+        working-directory: app_flutter
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version (must be higher than the old Capacitor app's)
+        run: |
+          echo "VERSION_CODE=$((100000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+          echo "VERSION_NAME=2.0.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.3
+          cache: true
+
+      - name: Android SDK licenses (SDK is preinstalled on the runner)
+        run: |
+          SDKM=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -1)
+          yes | "$SDKM" --licenses > /dev/null || true
+
+      - name: Get packages
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze
+
+      - name: Tests (includes the crypto check against the website's js/crypto.js)
+        run: flutter test
+
+      - name: Firebase config for push notifications (optional)
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          F=android/app/google-services.json
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            if printf '%s' "$GOOGLE_SERVICES_JSON" | head -c 1 | grep -q '{'; then printf '%s' "$GOOGLE_SERVICES_JSON" > "$F"; else printf '%s' "$GOOGLE_SERVICES_JSON" | base64 -d > "$F"; fi
+          fi
+          if [ -f "$F" ]; then echo "google-services.json present: push notifications enabled"; else echo "::warning::No GOOGLE_SERVICES_JSON secret: the APK builds without push notifications"; fi
+
+      - name: Decode keystore
+        if: env.HAS_KEYSTORE == 'true'
+        run: |
+          echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > "$RUNNER_TEMP/vayro-release.jks"
+          echo "ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/vayro-release.jks" >> "$GITHUB_ENV"
+
+      - name: Build release APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          # Write Flutter's Gradle config (version code/name), then build with
+          # Gradle directly so an unsigned build works too.
+          flutter build apk --config-only --release --build-number="$VERSION_CODE" --build-name="$VERSION_NAME"
+          cd android
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease
+          ls -la ../build/app/outputs/apk/release/
+
+      - name: Collect APK
+        run: |
+          OUT=build/app/outputs/apk/release
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          if [ "$HAS_KEYSTORE" = "true" ]; then
+            cp "$OUT/app-release.apk" ../vayro.apk
+            "$BT/apksigner" verify --print-certs ../vayro.apk
+          else
+            # No signing secrets: zipalign the unsigned APK so it can be signed offline.
+            "$BT/zipalign" -P 16 -f 4 "$OUT/app-release-unsigned.apk" ../vayro-unsigned.apk
+            "$BT/zipalign" -c -P 16 4 ../vayro-unsigned.apk
+          fi
+          ls -la ../*.apk
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.HAS_KEYSTORE == 'true' && 'vayro-flutter-apk' || 'vayro-flutter-unsigned-apk' }}
+          path: '*.apk'
+          retention-days: 14
+
+      - name: Publish GitHub Release "latest"
+        if: env.HAS_KEYSTORE == 'true' && github.event_name == 'workflow_dispatch' && inputs.publish
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          NOTES="Vayro for Android (native app) ${VERSION_NAME} ($(date -u +%Y-%m-%d)) from ${GITHUB_SHA::7}. Download vayro.apk, open it and allow installing from this source."
+          if gh release view latest >/dev/null 2>&1; then
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/latest" -f sha="${GITHUB_SHA}" -F force=true >/dev/null
+            gh release edit latest --title "Vayro Android ${VERSION_NAME}" --notes "$NOTES" --latest
+          else
+            gh release create latest --target "${GITHUB_SHA}" --title "Vayro Android ${VERSION_NAME}" --notes "$NOTES" --latest
+          fi
+          gh release upload latest vayro.apk --clobber

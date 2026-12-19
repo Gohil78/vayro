@@ -1,0 +1,360 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:material_ui/material_ui.dart';
+import 'package:open_filex/open_filex.dart';
+import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../../config.dart';
+import '../../data/media_store.dart';
+import '../../data/models.dart';
+import '../../data/vayro_app.dart';
+import '../../util/format.dart';
+import '../theme.dart';
+import 'common.dart';
+
+class MessageBubble extends StatelessWidget {
+  const MessageBubble({
+    super.key,
+    required this.m,
+    required this.mine,
+    required this.groupStart,
+    required this.showSender,
+    required this.memberCount,
+    required this.onLongPress,
+  });
+
+  final ChatMessage m;
+  final bool mine;
+  final bool groupStart;
+  final bool showSender;
+  final int memberCount;
+  final VoidCallback onLongPress;
+
+  Tick get _tick {
+    if (m.failed) return Tick.failed;
+    if (m.pending) return Tick.pending;
+    return tickFor(m.receipts.values, memberCount);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final vc = context.vc;
+    final app = context.read<VayroApp>();
+    final bg = mine ? vc.me : vc.them;
+    final fg = mine ? vc.meText : vc.themText;
+    final muted = fg.withValues(alpha: .6);
+    final p = m.payload ?? const {};
+    final text = (p['t'] as String?) ?? '';
+    final children = <Widget>[];
+
+    if (showSender) {
+      final hue = hueOf(m.senderId).toDouble();
+      final dark = Theme.of(context).brightness == Brightness.dark;
+      children.add(Padding(
+        padding: const EdgeInsets.only(bottom: 2),
+        child: Text(app.nameOf(m.senderId), style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: HSLColor.fromAHSL(1, hue, .7, dark ? .72 : .36).toColor())),
+      ));
+    }
+
+    if (m.deleted || m.row['deleted_at'] != null) {
+      children.add(_italic(Icons.block_rounded, mine ? 'You deleted this message' : 'This message was deleted', muted));
+    } else if (m.err != null) {
+      children.add(_italic(
+        Icons.lock_rounded,
+        m.err == 'otherdevice' || m.err == 'nokey' ? 'Sent before this device was set up — it can’t be decrypted here.' : 'This message could not be decrypted.',
+        muted,
+      ));
+    } else {
+      if (p['fw'] == true) children.add(_italic(Icons.shortcut_rounded, 'Forwarded', muted, size: 12));
+      final rq = p['rq'];
+      if (rq is Map) {
+        children.add(Container(
+          margin: const EdgeInsets.only(bottom: 4),
+          padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
+          decoration: BoxDecoration(color: fg.withValues(alpha: .08), borderRadius: BorderRadius.circular(8), border: Border(left: BorderSide(color: fg.withValues(alpha: .5), width: 3))),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('${rq['s'] ?? ''}', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12, color: fg)),
+            Text('${rq['t'] ?? ''}', maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: muted)),
+          ]),
+        ));
+      }
+      if (m.media != null) children.add(_MediaView(m: m, fg: fg, muted: muted));
+      if (text.isNotEmpty) {
+        final t = text.trim();
+        final jumbo = t.runes.isNotEmpty && t.runes.length <= 3 && t.runes.every((r) => r >= 0x2190 && r != 0x3000);
+        children.add(Padding(
+          padding: const EdgeInsets.only(top: 2),
+          child: Text(text, style: TextStyle(color: fg, fontSize: jumbo ? 40 : 16, height: 1.3)),
+        ));
+      }
+    }
+
+    children.add(Align(
+      alignment: Alignment.centerRight,
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        if (m.row['edited_at'] != null && !m.deleted) Text('edited  ', style: TextStyle(fontSize: 11, color: muted)),
+        Text(fmtTime(m.createdAt), style: TextStyle(fontSize: 11, color: muted)),
+        if (mine && m.row['deleted_at'] == null) ...[const SizedBox(width: 3), Ticks(_tick, color: muted, size: 15)],
+      ]),
+    ));
+    if (m.failed) {
+      children.add(Text((m.row['_error'] as String?) ?? 'Not sent. Tap and hold to retry.', style: TextStyle(fontSize: 12, color: vc.danger)));
+    }
+
+    final r = const Radius.circular(18);
+    final tail = const Radius.circular(6);
+    return Padding(
+      padding: EdgeInsets.only(top: groupStart ? 6 : 1.5),
+      child: Align(
+        alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
+        child: GestureDetector(
+          onLongPress: onLongPress,
+          onTap: m.failed ? () => m.retry?.call() : null,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .8),
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(10, 7, 10, 5),
+              decoration: BoxDecoration(
+                color: bg,
+                borderRadius: BorderRadius.only(
+                  topLeft: !mine && groupStart ? tail : r,
+                  topRight: mine && groupStart ? tail : r,
+                  bottomLeft: r,
+                  bottomRight: r,
+                ),
+                border: mine ? null : Border.all(color: vc.stroke),
+              ),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: children),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _italic(IconData icon, String text, Color c, {double size = 14}) => Padding(
+        padding: const EdgeInsets.only(bottom: 2),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(icon, size: size + 1, color: c),
+          const SizedBox(width: 4),
+          Flexible(child: Text(text, style: TextStyle(fontStyle: FontStyle.italic, fontSize: size, color: c))),
+        ]),
+      );
+}
+
+/// Photo / video / audio / document inside a bubble: downloads with progress,
+/// decrypts, keeps the file on the phone, opens it.
+class _MediaView extends StatefulWidget {
+  const _MediaView({required this.m, required this.fg, required this.muted});
+  final ChatMessage m;
+  final Color fg;
+  final Color muted;
+  @override
+  State<_MediaView> createState() => _MediaViewState();
+}
+
+class _MediaViewState extends State<_MediaView> {
+  double? _progress;
+  String? _error;
+
+  ChatMessage get m => widget.m;
+  Map get meta => m.media!;
+
+  @override
+  void initState() {
+    super.initState();
+    _checkLocal();
+  }
+
+  Future<void> _checkLocal() async {
+    if (m.isP2p) return;
+    m.localPath ??= await MediaStore.localPath(m.id);
+    if (!mounted) return;
+    setState(() {});
+    final size = (meta['size'] as num?) ?? (m.row['media_size'] as num?) ?? 0;
+    if (m.localPath == null && m.kind == 'image' && size <= VayroConfig.autoDownloadBytes && !m.pending) _download(open: false);
+  }
+
+  Future<void> _download({bool open = true}) async {
+    if (_progress != null) return;
+    setState(() {
+      _progress = 0;
+      _error = null;
+    });
+    try {
+      final path = await context.read<VayroApp>().fetchMedia(m, (p) {
+        if (mounted) setState(() => _progress = p);
+      });
+      m.localPath = path;
+      if (open && m.kind != 'image') await OpenFilex.open(path);
+    } on MediaExpired {
+      _error = 'No longer available';
+    } catch (e) {
+      _error = 'Download failed — tap to retry';
+    } finally {
+      if (mounted) setState(() => _progress = null);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (m.isP2p) return _p2p(context);
+    if (m.kind == 'image') return _image(context);
+    return _file(context);
+  }
+
+  Widget _image(BuildContext context) {
+    final w = (meta['w'] as num?)?.toDouble() ?? 4;
+    final h = (meta['h'] as num?)?.toDouble() ?? 3;
+    final ratio = (w / h).clamp(.5, 2.0);
+    Widget content;
+    if (m.localPath != null) {
+      content = GestureDetector(
+        onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => _PhotoView(path: m.localPath!))),
+        child: Image.file(File(m.localPath!), fit: BoxFit.cover),
+      );
+    } else {
+      final th = _thumb(meta['th']);
+      content = Stack(fit: StackFit.expand, children: [
+        if (th != null)
+          ImageFiltered(imageFilter: ui.ImageFilter.blur(sigmaX: 6, sigmaY: 6), child: Image.memory(th, fit: BoxFit.cover, gaplessPlayback: true))
+        else
+          Container(color: widget.fg.withValues(alpha: .08)),
+        Center(child: _roundButton()),
+      ]);
+    }
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(12),
+        child: SizedBox(width: 260, child: AspectRatio(aspectRatio: ratio, child: content)),
+      ),
+    );
+  }
+
+  Widget _roundButton() {
+    final up = m.pending && m.progress != null;
+    final p = up ? m.progress : _progress;
+    return Container(
+      width: 52,
+      height: 52,
+      decoration: const BoxDecoration(color: Color(0x88000000), shape: BoxShape.circle),
+      child: p != null
+          ? Padding(padding: const EdgeInsets.all(12), child: CircularProgressIndicator(value: p > 0 ? p : null, strokeWidth: 3, color: Colors.white))
+          : IconButton(icon: Icon(_error != null ? Icons.refresh_rounded : Icons.download_rounded, color: Colors.white), onPressed: () => _download(open: false)),
+    );
+  }
+
+  Widget _file(BuildContext context) {
+    final name = (meta['name'] as String?) ?? (m.kind == 'voice' ? 'Voice message' : 'File');
+    final size = (meta['size'] as num?) ?? (m.row['media_size'] as num?);
+    final icon = switch (m.kind) {
+      'video' => Icons.movie_outlined,
+      'audio' => Icons.music_note_outlined,
+      'voice' => Icons.mic_none_rounded,
+      _ => Icons.insert_drive_file_outlined,
+    };
+    final up = m.pending && m.progress != null;
+    final p = up ? m.progress : _progress;
+    final sub = [
+      if (m.kind == 'voice' || m.kind == 'audio' || m.kind == 'video') if (meta['dur'] is num) fmtDur(meta['dur'] as num),
+      if (size != null) fmtSize(size),
+      ?_error,
+    ].join(' · ');
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: () async {
+          if (m.localPath != null) {
+            await OpenFilex.open(m.localPath!);
+          } else if (!m.pending) {
+            await _download();
+          }
+        },
+        child: Container(
+          width: 250,
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(color: widget.fg.withValues(alpha: .07), borderRadius: BorderRadius.circular(12)),
+          child: Row(children: [
+            Icon(icon, color: widget.fg, size: 30),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(m.kind == 'voice' ? 'Voice message' : name, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: widget.fg, fontWeight: FontWeight.w500)),
+                if (sub.isNotEmpty) Text(sub, style: TextStyle(color: widget.muted, fontSize: 12)),
+                if (p != null) Padding(padding: const EdgeInsets.only(top: 6), child: LinearProgressIndicator(value: p > 0 ? p : null, minHeight: 3)),
+              ]),
+            ),
+            const SizedBox(width: 6),
+            Icon(m.localPath != null ? Icons.open_in_new_rounded : Icons.download_rounded, color: widget.muted, size: 20),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  /// A big file the website sends phone-to-phone (WebRTC). Not in the app yet.
+  Widget _p2p(BuildContext context) {
+    final name = (meta['name'] as String?) ?? 'File';
+    final size = meta['size'] as num?;
+    final mine = m.senderId == context.read<VayroApp>().uid;
+    return Container(
+      width: 260,
+      margin: const EdgeInsets.only(bottom: 4),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(color: widget.fg.withValues(alpha: .07), borderRadius: BorderRadius.circular(12)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Icon(Icons.cloud_off_rounded, color: widget.fg, size: 28),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(name, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: widget.fg, fontWeight: FontWeight.w500)),
+              Text('${fmtSize(size)} · sent phone-to-phone', style: TextStyle(color: widget.muted, fontSize: 12)),
+            ]),
+          ),
+        ]),
+        const SizedBox(height: 8),
+        Text(mine ? 'Big files are sent from the website.' : 'Open on the website to receive. Big files (over ${VayroConfig.maxUploadMb} MB) aren’t in this app version yet.',
+            style: TextStyle(color: widget.muted, fontSize: 12)),
+        if (!mine)
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              onPressed: () => launchUrl(Uri.parse(VayroConfig.websiteUrl), mode: LaunchMode.externalApplication),
+              child: const Text('Open website'),
+            ),
+          ),
+      ]),
+    );
+  }
+
+  static Uint8List? _thumb(Object? th) {
+    if (th is! String || !th.startsWith('data:')) return null;
+    final i = th.indexOf(',');
+    if (i < 0) return null;
+    try {
+      return base64.decode(th.substring(i + 1));
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+class _PhotoView extends StatelessWidget {
+  const _PhotoView({required this.path});
+  final String path;
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        backgroundColor: Colors.black,
+        appBar: AppBar(backgroundColor: Colors.black, foregroundColor: Colors.white, actions: [
+          IconButton(icon: const Icon(Icons.open_in_new_rounded), onPressed: () => OpenFilex.open(path)),
+        ]),
+        body: Center(child: InteractiveViewer(maxScale: 5, child: Image.file(File(path)))),
+      );
+}

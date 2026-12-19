@@ -6,7 +6,7 @@ ROOT="$(cd "$HERE/.." && pwd)"
 WWW="$HERE/www"
 rm -rf "$WWW"; mkdir -p "$WWW"
 # Everything at the repo root except dev/build stuff.
-EXCLUDES=(android-shell .github .git tests screens supabase node_modules www
+EXCLUDES=(android-shell app_flutter .github .git tests screens supabase node_modules www
           README.md deploy.sh firebase.json schema.sql download.html .gitignore .nojekyll)
 shopt -s dotglob nullglob
 for p in "$ROOT"/*; do

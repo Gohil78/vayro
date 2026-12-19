@@ -15,6 +15,8 @@ on:
       - 'deploy.sh'
       - 'firebase.json'
       - '.github/workflows/publish-staged-apk.yml'
+      - 'app_flutter/**'
+      - '.github/workflows/flutter-android.yml'
   workflow_dispatch:
 
 permissions:

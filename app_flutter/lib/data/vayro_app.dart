@@ -1,0 +1,896 @@
+// The signed-in app: session, device key, chat list, realtime, sending.
+// A port of the matching parts of js/app.js, talking to the same Supabase
+// tables and RPCs so app users and website users share every chat.
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:uuid/uuid.dart';
+
+import '../config.dart';
+import '../crypto/e2e.dart' as e2e;
+import '../push/notifier.dart';
+import '../util/format.dart';
+import 'media_store.dart';
+import 'message_crypto.dart';
+import 'models.dart';
+import 'secure_store.dart';
+
+enum AppStage { loading, signedOut, blocked, needsProfile, ready, error }
+
+class Member {
+  Member(this.uid, this.role, this.profile, this.key);
+  final String uid;
+  final String? role;
+  final Profile? profile;
+  final PeerKey? key;
+}
+
+/// Something that happened to a message, for the open chat screen.
+sealed class MsgEvent {
+  const MsgEvent();
+}
+
+class MsgInserted extends MsgEvent {
+  const MsgInserted(this.row, this.dec);
+  final Map<String, dynamic> row;
+  final Decrypted dec;
+}
+
+class MsgUpdated extends MsgEvent {
+  const MsgUpdated(this.row);
+  final Map<String, dynamic> row;
+}
+
+/// The app came back to the foreground: the open chat should catch up.
+class Resync extends MsgEvent {
+  const Resync();
+}
+
+class ReceiptChanged extends MsgEvent {
+  const ReceiptChanged(this.receipt);
+  final Receipt receipt;
+}
+
+const _uuid = Uuid();
+
+class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
+  VayroApp(this.sb);
+
+  final SupabaseClient sb;
+
+  AppStage stage = AppStage.loading;
+  String? error;
+  String? blockedReason;
+  User? me;
+  Profile? profile;
+  MessageCrypto? crypto;
+
+  /// The account's active key is on another device (one device at a time).
+  bool activeElsewhere = false;
+
+  /// A fresh key was made here although the account had one elsewhere.
+  bool newDeviceNotice = false;
+
+  final Map<String, ChatSummary> chats = {};
+  final Map<String, Profile> profiles = {};
+  final Map<String, ChatPref> prefs = {};
+  final Set<String> blocked = {};
+  bool chatsLoaded = false;
+  bool resumed = true;
+
+  /// Chat currently on screen (for unread counts and read receipts).
+  String? openChatId;
+
+  /// Chat to open because a notification was tapped.
+  final ValueNotifier<String?> pendingOpen = ValueNotifier(null);
+
+  final _events = StreamController<MsgEvent>.broadcast();
+  Stream<MsgEvent> get events => _events.stream;
+
+  final Map<String, (DateTime, List<Member>)> _members = {};
+  final Set<String> _seenInserts = {};
+  RealtimeChannel? _db;
+  RealtimeChannel? _presence;
+  Timer? _seenTimer;
+  Timer? _refreshTimer;
+  Timer? _deliveredTimer;
+  StreamSubscription<AuthState>? _authSub;
+  bool _starting = false;
+
+  String get uid => me!.id;
+  String? get kid => crypto?.kid;
+
+  // ------------------------------------------------------------ lifecycle
+  Future<void> init() async {
+    WidgetsBinding.instance.addObserver(this);
+    _authSub = sb.auth.onAuthStateChange.listen((s) {
+      if (s.event == AuthChangeEvent.signedIn && s.session != null && me?.id != s.session!.user.id) {
+        start();
+      } else if (s.event == AuthChangeEvent.signedOut) {
+        _teardown();
+        stage = AppStage.signedOut;
+        notifyListeners();
+      }
+    });
+    try {
+      await SessionSync.ensureFresh(sb.auth);
+    } catch (_) {}
+    if (sb.auth.currentSession != null) {
+      await start();
+    } else {
+      stage = AppStage.signedOut;
+      notifyListeners();
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _authSub?.cancel();
+    _teardown();
+    super.dispose();
+  }
+
+  Future<void> start() async {
+    if (_starting) return;
+    _starting = true;
+    try {
+      me = sb.auth.currentUser;
+      if (me == null) {
+        stage = AppStage.signedOut;
+        return;
+      }
+      stage = AppStage.loading;
+      notifyListeners();
+      final prof = await sb.from('profiles').select().eq('id', uid).maybeSingle();
+      profile = Profile(prof ?? {'id': uid});
+      final st = await sb.rpc('my_account_status');
+      final status = st is List ? (st.isEmpty ? null : st.first as Map) : st as Map?;
+      if (status?['blocked'] == true) {
+        blockedReason = status?['reason'] as String?;
+        stage = AppStage.blocked;
+        return;
+      }
+      if (profile!.username == null || profile!.raw['consent_at'] == null) {
+        stage = AppStage.needsProfile;
+        return;
+      }
+      await _enterApp();
+    } catch (e) {
+      error = e is PostgrestException ? e.message : e.toString();
+      stage = AppStage.error;
+    } finally {
+      _starting = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> _enterApp() async {
+    profiles[uid] = profile!;
+    await _ensureDeviceKey();
+    await _loadPrefs();
+    _subscribe();
+    _startPresence();
+    _refreshTimer = Timer.periodic(const Duration(seconds: 60), (_) => _keepSessionFresh());
+    stage = AppStage.ready;
+    notifyListeners();
+    unawaited(Notifier.requestPermission().then((_) => Notifier.registerPush(sb)));
+    await loadChats();
+    unawaited(_rpcQuiet('mark_delivered', {'p_chat': null}));
+    Future.delayed(const Duration(seconds: 6), cleanupMedia);
+  }
+
+  void _teardown() {
+    for (final ch in [_db, _presence]) {
+      if (ch != null) sb.removeChannel(ch);
+    }
+    _db = _presence = null;
+    _seenTimer?.cancel();
+    _refreshTimer?.cancel();
+    _deliveredTimer?.cancel();
+    chats.clear();
+    profiles.clear();
+    prefs.clear();
+    blocked.clear();
+    _members.clear();
+    _seenInserts.clear();
+    chatsLoaded = false;
+    crypto = null;
+    me = null;
+    profile = null;
+    activeElsewhere = false;
+    newDeviceNotice = false;
+    e2e.clearKeyCache();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (me == null || stage != AppStage.ready) return;
+    if (state == AppLifecycleState.resumed) {
+      resumed = true;
+      () async {
+        await _keepSessionFresh();
+        _track(true);
+        _seen();
+        await loadChats();
+        _events.add(const Resync());
+        unawaited(_rpcQuiet('mark_delivered', {'p_chat': null}));
+        final open = openChatId;
+        if (open != null) markRead(open);
+      }();
+    } else if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
+      if (!resumed) return;
+      resumed = false;
+      _track(false);
+      _seen();
+    }
+  }
+
+  /// Refresh the token ourselves (auto refresh is off, see main.dart) so the
+  /// background push isolate and the app never use a rotated refresh token.
+  Future<void> _keepSessionFresh() async {
+    if (!resumed) return;
+    try {
+      final s = await SessionSync.ensureFresh(sb.auth);
+      if (s != null) sb.realtime.setAuth(s.accessToken);
+    } catch (_) {}
+  }
+
+  Future<dynamic> _rpcQuiet(String fn, [Map<String, dynamic>? params]) async {
+    try {
+      return await sb.rpc(fn, params: params);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // ------------------------------------------------------------ auth
+  Future<String?> signIn(String email, String password) async {
+    try {
+      await sb.auth.signInWithPassword(email: email.trim().toLowerCase(), password: password);
+      return null;
+    } on AuthException catch (e) {
+      return e.message;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  /// Same rules as the website: at least 8 characters, no confirmation email.
+  Future<String?> signUp(String email, String password) async {
+    if (password.length < 8) return 'Use at least 8 characters for your password.';
+    try {
+      final r = await sb.auth.signUp(email: email.trim().toLowerCase(), password: password, emailRedirectTo: VayroConfig.websiteUrl);
+      if (r.session == null) return 'Check your inbox and tap the confirmation link, then sign in here.';
+      return null;
+    } on AuthException catch (e) {
+      return e.message;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  Future<void> signOut() async {
+    await Notifier.unregisterPush(sb);
+    try {
+      await sb.auth.signOut();
+    } catch (_) {}
+    _teardown();
+    stage = AppStage.signedOut;
+    notifyListeners();
+  }
+
+  /// Profile setup (username, name, about, consent), like renderProfileSetup().
+  Future<String?> saveProfile({required String username, required String name, required String about, Uint8List? avatarJpeg}) async {
+    final u = username.trim().toLowerCase();
+    if (!RegExp(r'^[a-z0-9_]{3,20}$').hasMatch(u)) return 'Username: 3–20 characters, letters a–z, numbers or _';
+    try {
+      var avatarPath = profile?.avatarPath;
+      if (avatarJpeg != null) {
+        final path = '$uid/${_uuid.v4()}.jpg';
+        await sb.storage.from('avatars').uploadBinary(path, avatarJpeg, fileOptions: const FileOptions(contentType: 'image/jpeg', upsert: false));
+        if (avatarPath != null) unawaited(sb.storage.from('avatars').remove([avatarPath]).then((_) {}, onError: (_) {}));
+        avatarPath = path;
+      }
+      final patch = <String, dynamic>{
+        'username': u,
+        'display_name': name.trim().isEmpty ? u : name.trim(),
+        'about': about.trim(),
+        'avatar_path': avatarPath,
+      };
+      if (profile?.raw['consent_at'] == null) {
+        patch['consent_version'] = VayroConfig.privacyVersion;
+        patch['consent_at'] = DateTime.now().toUtc().toIso8601String();
+      }
+      final data = await sb.from('profiles').update(patch).eq('id', uid).select().single();
+      profile = Profile(data);
+      await _enterApp();
+      return null;
+    } on PostgrestException catch (e) {
+      return e.code == '23505' ? 'That username is taken — try another.' : e.message;
+    } catch (e) {
+      return e.toString();
+    } finally {
+      notifyListeners();
+    }
+  }
+
+  // ------------------------------------------------------------ device key (port of ensureDeviceKey)
+  Future<void> _ensureDeviceKey() async {
+    var k = await StoredDeviceKey.load(uid);
+    if (k != null) {
+      final row = await sb.from('device_keys').select('id').eq('id', k.kid).maybeSingle();
+      if (row == null) k = null; // the key row was deleted on the server
+    }
+    final current = profile!.currentKeyId;
+    final hadOther = current != null && (k == null || k.kid != current);
+    if (k == null) {
+      final pair = e2e.DeviceKeyPair.generate();
+      final row = await sb.from('device_keys').insert({'user_id': uid, 'public_key': pair.publicJwk}).select('id').single();
+      k = StoredDeviceKey(row['id'] as String, pair);
+      await k.save(uid);
+      await sb.from('profiles').update({'current_key_id': k.kid}).eq('id', uid);
+      profile = profile!.merge({'current_key_id': k.kid});
+      profiles[uid] = profile!;
+      newDeviceNotice = hadOther;
+    } else if (hadOther) {
+      activeElsewhere = true;
+    }
+    crypto = MessageCrypto(sb, uid, k.kid, k.pair);
+  }
+
+  /// "Use this device": make this device's key the account's active key.
+  Future<void> useThisDevice() async {
+    await sb.from('profiles').update({'current_key_id': kid}).eq('id', uid);
+    profile = profile!.merge({'current_key_id': kid});
+    profiles[uid] = profile!;
+    activeElsewhere = false;
+    _members.clear();
+    notifyListeners();
+  }
+
+  void dismissNewDeviceNotice() {
+    newDeviceNotice = false;
+    notifyListeners();
+  }
+
+  // ------------------------------------------------------------ prefs (chat_prefs / blocks)
+  Future<void> _loadPrefs() async {
+    try {
+      final rows = await sb.from('chat_prefs').select();
+      prefs
+        ..clear()
+        ..addEntries(rows.map((r) => MapEntry(r['chat_id'] as String, ChatPref(r))));
+    } catch (_) {/* migration not applied yet: no prefs */}
+    try {
+      final rows = await sb.from('blocks').select('blocked');
+      blocked
+        ..clear()
+        ..addAll(rows.map((r) => r['blocked'] as String));
+    } catch (_) {}
+    await _saveNotifyPrefs();
+  }
+
+  ChatPref prefOf(String chatId) => prefs[chatId] ?? ChatPref(const {});
+
+  /// Muted / hidden ids for the background push handler (fallback when it
+  /// cannot reach the server), like syncNotify() on the web.
+  Future<void> _saveNotifyPrefs() async {
+    final muted = [for (final e in prefs.entries) if (e.value.muted) e.key];
+    final hidden = [for (final e in prefs.entries) if (e.value.hidden) e.key];
+    await Notifier.saveNotifyPrefs(muted: muted, hidden: hidden, blocked: blocked.toList());
+  }
+
+  // ------------------------------------------------------------ profiles / members
+  Future<void> _loadProfiles(Iterable<String?> ids, {bool force = false}) async {
+    final need = ids.whereType<String>().where((id) => force || !profiles.containsKey(id)).toSet().toList();
+    for (var i = 0; i < need.length; i += 100) {
+      final part = need.sublist(i, i + 100 > need.length ? need.length : i + 100);
+      final rows = await sb.from('profiles').select('id,username,display_name,about,avatar_path,current_key_id,last_seen').inFilter('id', part);
+      for (final p in rows) {
+        final id = p['id'] as String;
+        profiles[id] = profiles[id]?.merge(p) ?? Profile(p);
+      }
+    }
+  }
+
+  Future<Profile?> refreshProfile(String id) async {
+    await _loadProfiles([id], force: true);
+    notifyListeners();
+    return profiles[id];
+  }
+
+  String nameOf(String? id) {
+    if (id == null) return 'Someone';
+    if (id == me?.id) return 'You';
+    return profiles[id]?.name ?? 'Someone';
+  }
+
+  String chatName(ChatSummary c) => c.isGroup ? (c.title?.isNotEmpty == true ? c.title! : 'Group') : nameOf(c.peerId);
+
+  String? avatarUrl(Profile? p) => p?.avatarPath == null ? null : sb.storage.from('avatars').getPublicUrl(p!.avatarPath!);
+
+  Future<List<Member>> members(String chatId, {bool fresh = false}) async {
+    final c = _members[chatId];
+    if (c != null && !fresh && DateTime.now().difference(c.$1).inSeconds < 30) return c.$2;
+    final mem = await sb.from('chat_members').select('user_id,role').eq('chat_id', chatId);
+    final ids = mem.map((m) => m['user_id'] as String).toList();
+    await _loadProfiles(ids, force: true);
+    await crypto!.prefetchKeys(ids.map((id) => profiles[id]?.currentKeyId));
+    final list = [
+      for (final m in mem)
+        Member(
+          m['user_id'] as String,
+          m['role'] as String?,
+          profiles[m['user_id']],
+          crypto!.pubs[profiles[m['user_id']]?.currentKeyId],
+        ),
+    ];
+    _members[chatId] = (DateTime.now(), list);
+    return list;
+  }
+
+  /// Who a message is encrypted for (port of recipientsFor): every member's
+  /// active key, plus this device's own copy when the account's active key
+  /// is elsewhere.
+  List<e2e.Recipient> recipientsFor(List<Member> ms) {
+    final c = crypto!;
+    final mine = c.pubs[c.kid]!;
+    final r = [
+      for (final m in ms)
+        if (m.key != null) e2e.Recipient(uid: m.uid, kid: m.key!.kid, pub: m.key!.pub),
+    ];
+    final own = r.where((x) => x.uid == uid).toList();
+    if (own.isEmpty) {
+      r.add(e2e.Recipient(uid: uid, kid: c.kid, pub: mine.pub));
+    } else if (own.first.kid != c.kid) {
+      r.add(e2e.Recipient(uid: uid, slot: '$uid#${c.kid}', kid: c.kid, pub: mine.pub));
+    }
+    return r;
+  }
+
+  // ------------------------------------------------------------ chat list
+  Future<void> loadChats() async {
+    if (crypto == null) return;
+    try {
+      final data = (await sb.rpc('my_chats') as List).cast<Map<String, dynamic>>();
+      await _loadProfiles(data.map((c) => c['peer_id'] as String?));
+      await _loadProfiles(data.map((c) => (c['last_msg'] as Map?)?['sender_id'] as String?));
+      await crypto!.prefetchKeys(data.map((c) => (c['last_msg'] as Map?)?['sender_kid'] as String?));
+      final mineIds = [
+        for (final c in data)
+          if (c['last_msg'] != null && c['last_msg']['sender_id'] == uid && c['last_msg']['deleted_at'] == null) c['last_msg']['id'] as String,
+      ];
+      final rcs = mineIds.isEmpty ? <Map<String, dynamic>>[] : await _inChunks('receipts', 'message_id', mineIds);
+      final next = <String, ChatSummary>{};
+      for (final raw in data) {
+        final c = ChatSummary.fromRpc(raw);
+        if (c.last != null) {
+          final d = await crypto!.decrypt(c.last!);
+          c.lastPayload = d.payload;
+          c.lastErr = d.err;
+          if (c.last!['sender_id'] == uid) {
+            for (final r in rcs.where((r) => r['message_id'] == c.last!['id'])) {
+              c.lastReceipts[r['user_id'] as String] = r;
+            }
+          }
+        }
+        if (openChatId == c.id) c.unread = 0;
+        next[c.id] = c;
+      }
+      chats
+        ..clear()
+        ..addAll(next);
+      chatsLoaded = true;
+      notifyListeners();
+    } catch (e) {
+      debugPrint('loadChats: $e');
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> _inChunks(String table, String col, List<String> ids) async {
+    final out = <Map<String, dynamic>>[];
+    for (var i = 0; i < ids.length; i += 100) {
+      final part = ids.sublist(i, i + 100 > ids.length ? ids.length : i + 100);
+      out.addAll(await sb.from(table).select().inFilter(col, part));
+    }
+    return out;
+  }
+
+  Future<List<Receipt>> receiptsFor(List<String> ids) => ids.isEmpty ? Future.value([]) : _inChunks('receipts', 'message_id', ids);
+
+  bool _isDeletedChat(ChatSummary c) {
+    final d = prefOf(c.id).deletedAt;
+    return d != null && (c.lastMessageAt == null || !c.lastMessageAt!.isAfter(d));
+  }
+
+  /// Chats in the normal list: not hidden, not deleted-for-me. Pinned first.
+  List<ChatSummary> visibleChats({bool archived = false}) {
+    final list = chats.values.where((c) => !prefOf(c.id).hidden && !_isDeletedChat(c) && prefOf(c.id).archived == archived).toList();
+    list.sort((a, b) {
+      final pa = prefOf(a.id).pinnedAt, pb = prefOf(b.id).pinnedAt;
+      if ((pa != null) != (pb != null)) return pa != null ? -1 : 1;
+      if (pa != null && pb != null) return pb.compareTo(pa);
+      return (b.lastMessageAt ?? DateTime(2000)).compareTo(a.lastMessageAt ?? DateTime(2000));
+    });
+    return list;
+  }
+
+  int get archivedCount => chats.values.where((c) => !prefOf(c.id).hidden && !_isDeletedChat(c) && prefOf(c.id).archived).length;
+
+  int get totalUnread => visibleChats().where((c) => !prefOf(c.id).muted).fold(0, (s, c) => s + c.unread);
+
+  Tick tickOfLast(ChatSummary c) {
+    if (c.last == null || c.last!['sender_id'] != uid || c.last!['deleted_at'] != null) return Tick.none;
+    return tickFor(c.lastReceipts.values, c.memberCount);
+  }
+
+  String lastPreview(ChatSummary c) {
+    final l = c.last;
+    if (l == null) return '';
+    if (l['deleted_at'] != null) return l['sender_id'] == uid ? 'You deleted this message' : 'This message was deleted';
+    if (c.lastErr != null) return '🔒 Encrypted message';
+    final p = c.lastPayload ?? const {};
+    final t = (p['t'] as String?) ?? '';
+    final body = t.isNotEmpty ? t : mediaLabel(l['kind'] as String?, p['m'] as Map?);
+    if (c.isGroup && l['sender_id'] != uid) return '${nameOf(l['sender_id'] as String?).split(' ').first}: $body';
+    return body;
+  }
+
+  void _bump(String chatId, Map<String, dynamic> row, Decrypted d) {
+    final c = chats[chatId];
+    if (c == null) return;
+    c.last = row;
+    c.lastPayload = d.payload;
+    c.lastErr = d.err;
+    c.lastMessageAt = parseTs(row['created_at']) ?? DateTime.now();
+    if (row['sender_id'] == uid) c.lastReceipts = {};
+    notifyListeners();
+  }
+
+  Future<String?> startDirectChat(String otherId) async {
+    final cid = await sb.rpc('start_direct_chat', params: {'other': otherId});
+    await loadChats();
+    return cid as String?;
+  }
+
+  Future<List<Map<String, dynamic>>> findUsers(String q) async {
+    final r = await sb.rpc('find_users', params: {'q': q});
+    return (r as List).cast<Map<String, dynamic>>();
+  }
+
+  // ------------------------------------------------------------ realtime
+  void _subscribe() {
+    final eqMe = PostgresChangeFilter(type: PostgresChangeFilterType.eq, column: 'user_id', value: uid);
+    var wasDown = false;
+    _db = sb
+        .channel('db:$uid')
+        .onPostgresChanges(event: PostgresChangeEvent.insert, schema: 'public', table: 'messages', callback: (p) => _onInsert(p.newRecord))
+        .onPostgresChanges(event: PostgresChangeEvent.update, schema: 'public', table: 'messages', callback: (p) => _onUpdate(p.newRecord))
+        .onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: 'receipts', callback: (p) => _onReceipt(p.newRecord))
+        .onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: 'chat_members', filter: eqMe, callback: (_) => loadChats())
+        .onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: 'chat_prefs',
+            filter: eqMe,
+            callback: (p) {
+              if (p.eventType == PostgresChangeEvent.delete) {
+                prefs.remove(p.oldRecord['chat_id']);
+              } else {
+                prefs[p.newRecord['chat_id'] as String] = ChatPref(p.newRecord);
+              }
+              _saveNotifyPrefs();
+              notifyListeners();
+            })
+        .subscribe((status, err) {
+      if (status == RealtimeSubscribeStatus.subscribed && wasDown) {
+        wasDown = false;
+        loadChats();
+      }
+      if (status == RealtimeSubscribeStatus.channelError || status == RealtimeSubscribeStatus.timedOut) wasDown = true;
+    });
+  }
+
+  Future<void> _onInsert(Map<String, dynamic> row) async {
+    final chatId = row['chat_id'] as String?;
+    if (chatId == null || crypto == null) return;
+    if (!chats.containsKey(chatId)) await loadChats();
+    final mine = row['sender_id'] == uid;
+    await _loadProfiles([row['sender_id'] as String?]);
+    final d = await crypto!.decrypt(row);
+    final open = openChatId == chatId && resumed;
+    final c = chats[chatId];
+    if (c != null && !mine && !open && _seenInserts.add(row['id'] as String)) c.unread++;
+    _bump(chatId, row, d);
+    _events.add(MsgInserted(row, d));
+    if (!mine) {
+      _deliveredSoon();
+      if (open) {
+        markRead(chatId);
+      } else if (!resumed && !Notifier.pushActive && !prefOf(chatId).muted && !blocked.contains(row['sender_id'])) {
+        // No Firebase push in this build: show it ourselves while we are alive in the background.
+        await Notifier.showForMessage(
+          chatId: chatId,
+          msgId: row['id'] as String,
+          kind: row['kind'] as String?,
+          payload: d.payload,
+          senderName: nameOf(row['sender_id'] as String?),
+          groupTitle: c != null && c.isGroup ? chatName(c) : null,
+          hidden: prefOf(chatId).hidden,
+        );
+      }
+    }
+  }
+
+  Future<void> _onUpdate(Map<String, dynamic> row) async {
+    final c = chats[row['chat_id']];
+    if (c?.last?['id'] == row['id']) {
+      final merged = {...c!.last!, ...row}; // realtime may leave out big unchanged columns
+      final d = await crypto!.decrypt(merged);
+      c.last = merged;
+      c.lastPayload = d.payload;
+      c.lastErr = d.err;
+      notifyListeners();
+    }
+    _events.add(MsgUpdated(row));
+  }
+
+  void _onReceipt(Receipt r) {
+    if (r.isEmpty) return;
+    for (final c in chats.values) {
+      if (c.last?['id'] == r['message_id'] && c.last?['sender_id'] == uid) {
+        c.lastReceipts[r['user_id'] as String] = r;
+        notifyListeners();
+      }
+    }
+    _events.add(ReceiptChanged(r));
+  }
+
+  void _deliveredSoon() {
+    _deliveredTimer?.cancel();
+    _deliveredTimer = Timer(const Duration(milliseconds: 300), () => _rpcQuiet('mark_delivered', {'p_chat': null}));
+  }
+
+  Future<void> markRead(String chatId) async {
+    if (!resumed || openChatId != chatId) return;
+    final c = chats[chatId];
+    if (c != null && c.unread > 0) {
+      c.unread = 0;
+      notifyListeners();
+    }
+    if (prefOf(chatId).markedUnread) {
+      try {
+        await sb.from('chat_prefs').update({'marked_unread': false, 'updated_at': DateTime.now().toUtc().toIso8601String()}).eq('user_id', uid).eq('chat_id', chatId);
+      } catch (_) {}
+    }
+    await Notifier.clearChat(chatId);
+    await _rpcQuiet('mark_read', {'p_chat': chatId});
+  }
+
+  // ------------------------------------------------------------ presence (online / last seen)
+  void _startPresence() {
+    _presence = sb.channel('presence:$uid', opts: RealtimeChannelConfig(key: uid, enabled: true, private: VayroConfig.privateChannels));
+    _presence!.subscribe((status, _) {
+      if (status == RealtimeSubscribeStatus.subscribed && resumed) _track(true);
+    });
+    _seenTimer = Timer.periodic(const Duration(seconds: 120), (_) {
+      if (resumed) _seen();
+    });
+    _seen();
+  }
+
+  void _track(bool on) {
+    final ch = _presence;
+    if (ch == null) return;
+    (on ? ch.track({'at': DateTime.now().millisecondsSinceEpoch}) : ch.untrack()).then((_) {}, onError: (_) {});
+  }
+
+  void _seen() {
+    if (me == null) return;
+    sb.from('profiles').update({'last_seen': DateTime.now().toUtc().toIso8601String()}).eq('id', uid).then((_) {}, onError: (_) {});
+  }
+
+  /// Watch one person's presence channel (chat header "online").
+  RealtimeChannel watchPresence(String peerId, void Function(bool online) onChange) {
+    late final RealtimeChannel ch;
+    ch = sb.channel('presence:$peerId', opts: const RealtimeChannelConfig(private: VayroConfig.privateChannels))
+      ..onPresenceSync((_) => onChange(ch.presenceState().isNotEmpty))
+      ..subscribe();
+    return ch;
+  }
+
+  // ------------------------------------------------------------ sending (port of send/deliver)
+  /// Encrypts and sends. `m` is already shown in the chat as pending;
+  /// `changed` redraws it. Files go through the same encrypted storage flow.
+  Future<void> send(String chatId, ChatMessage m, {Uint8List? blob, required VoidCallback changed}) async {
+    try {
+      await _send(chatId, m, blob: blob, changed: changed);
+    } catch (e) {
+      // Encryption or local storage failed before delivery: never leave the
+      // bubble spinning; keep it with a Retry, like the web app.
+      _fail(m, changed, 'Could not encrypt the message. Tap to retry.');
+      m.retry = () async {
+        m.failed = false;
+        m.pending = true;
+        changed();
+        await send(chatId, m, blob: blob, changed: changed);
+      };
+    }
+  }
+
+  Future<void> _send(String chatId, ChatMessage m, {Uint8List? blob, required VoidCallback changed}) async {
+    final c = crypto!;
+    final kind = m.kind;
+    var payload = Map<String, dynamic>.from(m.payload ?? {});
+    late List<Member> ms;
+    try {
+      final cached = _members[chatId];
+      ms = await members(chatId, fresh: cached == null || DateTime.now().difference(cached.$1).inSeconds > 15);
+    } catch (e) {
+      final cached = _members[chatId];
+      if (cached == null) {
+        _fail(m, changed, 'Not sent — no connection. Tap to retry.');
+        m.retry = () async {
+          m.failed = false;
+          m.pending = true;
+          changed();
+          await send(chatId, m, blob: blob, changed: changed);
+        };
+        return;
+      }
+      ms = cached.$2;
+    }
+    final recipients = recipientsFor(ms);
+    String? path;
+    Uint8List? cipherData;
+    if (blob != null) {
+      final enc = await e2e.encryptBlob(blob);
+      payload = {
+        ...payload,
+        'm': {...(payload['m'] as Map? ?? {}), 'k': enc.key, 'iv': enc.iv, 'size': blob.length},
+      };
+      path = '$chatId/$uid/${_uuid.v4()}.bin';
+      cipherData = enc.data;
+      m.payload = payload;
+      m.localPath ??= await MediaStore.saveLocal(m.id, ((payload['m'] as Map)['name'] as String?) ?? 'file', blob);
+    }
+    final enc = await e2e.encryptMessage(chatId: chatId, msgId: m.id, payload: payload, senderPriv: c.keyPair.privateKey, senderKid: c.kid, recipients: recipients);
+    final row = <String, dynamic>{
+      'id': m.id,
+      'chat_id': chatId,
+      'sender_id': uid,
+      'kind': kind,
+      'ciphertext': enc.ciphertext,
+      'iv': enc.iv,
+      'keys': enc.keys,
+      'sender_kid': c.kid,
+      'reply_to': m.row['reply_to'],
+      'media_path': path,
+      'media_size': blob?.length,
+    };
+    c.remember(row, payload);
+    var uploaded = false;
+    Future<void> deliver({bool retried = false}) async {
+      try {
+        if (cipherData != null && !uploaded) {
+          await MediaStore.upload(sb, path!, cipherData, (p) {
+            m.progress = p;
+            changed();
+          });
+          uploaded = true;
+        }
+        Map<String, dynamic>? saved;
+        try {
+          saved = await sb.from('messages').insert(row).select().single();
+        } on PostgrestException catch (e) {
+          if (e.code != '23505') rethrow; // already there: a retry after a lost reply
+        }
+        m.row = {...m.row, ...row, ...?saved};
+        m.pending = false;
+        m.failed = false;
+        m.progress = null;
+        m.retry = null;
+        _bump(chatId, m.row, Decrypted(payload: payload));
+        changed();
+      } catch (e) {
+        final auth = e is PostgrestException && (e.code == 'PGRST301' || e.code == 'PGRST303' || (e.message.contains('JWT')));
+        if (!retried && auth) {
+          try {
+            await sb.auth.refreshSession();
+          } catch (_) {}
+          return deliver(retried: true);
+        }
+        final blockedErr = e.toString().contains('blocked');
+        _fail(m, changed, blockedErr ? 'You can’t message this contact.' : 'Not sent. Tap to retry.');
+        m.retry = () async {
+          m.failed = false;
+          m.pending = true;
+          changed();
+          await deliver(retried: true);
+        };
+      }
+    }
+
+    await deliver();
+  }
+
+  void _fail(ChatMessage m, VoidCallback changed, String why) {
+    m.pending = false;
+    m.failed = true;
+    m.progress = null;
+    m.row = {...m.row, '_error': why};
+    changed();
+  }
+
+  ChatMessage newLocalMessage(String chatId, String kind, Map<String, dynamic> payload, {String? replyTo, int? size}) {
+    final id = _uuid.v4();
+    return ChatMessage({
+      'id': id,
+      'chat_id': chatId,
+      'sender_id': uid,
+      'kind': kind,
+      'created_at': DateTime.now().toUtc().toIso8601String(),
+      'reply_to': replyTo,
+      'media_size': size,
+      'keys': const {},
+    }, payload: payload, pending: true);
+  }
+
+  // ------------------------------------------------------------ media (port of fetchMedia / reportFetched)
+  Future<String> fetchMedia(ChatMessage m, void Function(double) onProgress) async {
+    final have = m.localPath ?? await MediaStore.localPath(m.id);
+    if (have != null) return have;
+    final meta = m.media;
+    final path = m.row['media_path'] as String?;
+    if (meta == null || path == null) throw Exception('No file');
+    if (m.row['media_purged'] == true) throw const MediaExpired();
+    final data = await MediaStore.download(sb, path, onProgress);
+    final plain = await e2e.decryptBlob(data, meta['k'] as String, meta['iv'] as String);
+    final saved = await MediaStore.saveLocal(m.id, (meta['name'] as String?) ?? 'file', plain);
+    if (m.senderId != uid) unawaited(_reportFetched(m.id, path));
+    return saved;
+  }
+
+  Future<void> _reportFetched(String msgId, String path) async {
+    final r = await _rpcQuiet('mark_fetched', {'p_message': msgId});
+    if (r == true) {
+      await _purge([
+        {'message_id': msgId, 'media_path': path},
+      ]);
+    }
+  }
+
+  Future<void> _purge(List<Map<String, dynamic>> items) async {
+    if (items.isEmpty) return;
+    try {
+      await sb.storage.from('media').remove(items.map((i) => i['media_path'] as String).toList());
+      await sb.rpc('mark_media_purged', params: {'p_ids': items.map((i) => i['message_id']).toList()});
+    } catch (_) {}
+  }
+
+  Future<void> cleanupMedia() async {
+    if (me == null) return;
+    final data = await _rpcQuiet('media_cleanup_candidates');
+    if (data is List && data.isNotEmpty) await _purge(data.cast<Map<String, dynamic>>());
+  }
+
+  // ------------------------------------------------------------ helpers for the chat screen
+  Future<List<Map<String, dynamic>>> fetchPage(String chatId, {String? before}) async {
+    var q = sb.from('messages').select().eq('chat_id', chatId);
+    final cleared = prefOf(chatId).clearedAt;
+    if (cleared != null) q = q.gt('created_at', cleared.toUtc().toIso8601String());
+    if (before != null) q = q.lt('created_at', before);
+    final rows = await q.order('created_at', ascending: false).limit(VayroConfig.pageSize);
+    return rows.reversed.toList();
+  }
+
+  /// Short text for a quoted reply (web: snippet()).
+  String snippet(ChatMessage m) {
+    final t = (m.payload?['t'] as String?) ?? '';
+    final s = t.isNotEmpty ? t : mediaLabel(m.kind, m.media);
+    return s.length > 80 ? s.substring(0, 80) : s;
+  }
+}
