@@ -25,6 +25,59 @@ It is plain HTML, CSS and JavaScript, with **no build step**.
 
 ---
 
+## What's new — 19 Dec 2026 (WhatsApp-style update)
+
+> **Do these two things once:** (1) run the SQL in Supabase, (2) optionally set up Firebase for Android push. Everything else is already in the app.
+
+### 1. Database update (required for sync, blocking, hidden-chat PIN)
+Supabase → **SQL Editor** → **New query** → paste the whole file
+[`supabase/migrations/2026-12-19-features.sql`](supabase/migrations/2026-12-19-features.sql) → **Run**. Safe to run again. It only adds:
+
+| Added | What for |
+|---|---|
+| table `chat_prefs` | pin, mute, archive, hide, mark unread, clear chat, delete chat — synced across devices |
+| table `blocks` + `vayro_is_blocked()` / `vayro_blocked_in_chat()` | Block contact |
+| trigger + restrictive RLS policy on `messages` | a blocked pair can't message each other in a 1:1 chat (both ways) |
+| trigger on `call_pings` | no push "ring" between a blocked pair |
+| table `profile_private` | the hidden-chats PIN/password hash (owner-only, not readable by contacts) |
+| table `reports` | "Report contact" (admins can read) |
+| realtime on `chat_prefs`, `blocks` | changes show up live on your other device |
+
+Until the SQL runs, the app still works: pins/mutes/hidden chats are kept on the device only and blocking is device-only.
+
+### 2. Features
+- **Language:** Settings → Language → English (default), ગુજરાતી, हिन्दी. Strings live in `js/i18n-dict.js` (`t('English text')` in code). The admin panel stays English.
+- **Theme:** pure black dark theme and off-white light theme. New monochrome logo (`icons/logo.svg`, `icons/logo-mark.svg`).
+- **Phones (≤ 768 px):** WhatsApp-style header (⋯ menu, camera pill, + new chat, big title, rounded search) and a floating liquid-glass tab bar: **Updates** (announcements), **Calls** (call history on this device), **Chats**, **You** (settings). Desktop keeps the two-pane layout.
+- **Chat list:** press and hold (right-click on desktop) a chat → Pin, Mute (8 h / 1 week / always), Mark unread, Archive, Hide chat, View profile, Block, Clear chat, Delete chat. Filters: All / Unread / Groups. Archived chats row. Read ticks on your last message.
+- **Messages:** press and hold (right-click) → Reply, Copy, Edit, Forward, Star, Info, Delete for me, Delete for everyone. In a chat: ⋮ → **Search** (search runs on the phone, because messages are end-to-end encrypted).
+- **Live typing preview:** in 1:1 chats the other person sees what you type as a faded bubble. It is sent over Realtime broadcast only (nothing saved) and **encrypted** with a key only the two phones share. It disappears when you send or leave the text box.
+- **Profiles:** tap a name/avatar → photo, name, about, last seen, Message / Voice / Video, shared media & docs, Mute, Clear chat, Block, Report.
+- **Big files:** files up to 50 MB upload (encrypted) to Supabase as before. **Bigger files (5 GB+) go directly phone-to-phone** over WebRTC — no upload, no size limit, 1:1 chats only. The receiver writes straight to disk (Android: `Downloads/Vayro`; web: browser storage, then **Download** saves it), with progress, speed, pause/resume, and it resumes from where it stopped after a network drop. Tap send once; you can leave the chat. If the other person is offline, it starts by itself when you are both online (the sender's app must be running — it can be in the background; on Android a "Transferring" notification keeps it alive). If the sender's app was closed, the sender is asked to **Select file** again. Slow/strict networks may need the TURN server in `config.js`.
+- **Bug fixed — "my messages disappear after some time":** (a) each device has its own key; when the same account was used on the Android app *and* the website, a message was encrypted only for the account's *active* key, so the sending device could no longer read its own messages once its cache was gone. Now the sending device always keeps its own copy. (b) When the login token had expired (phone asleep/app in background) the send failed and the bubble was deleted. Now the app refreshes the session and retries; a message is never removed — failed ones show a red mark with **Retry/Delete**. (c) Realtime updates are merged instead of replacing the row.
+
+### 3. Hidden chats — the secret way in
+1. Press and hold a chat → **Hide chat**. The first time, you set a **PIN (4–8 digits) or password**.
+2. To open hidden chats: on the Chats screen **pull the chat list down from the top** (like refreshing), then within 8 seconds **press and hold the big "Chats" title**. Enter the PIN.
+   On desktop: at the top of the list **scroll up with the mouse wheel**, then **press and hold the Vayro logo/name** at the top left.
+3. Change the PIN: Settings → Privacy → Hidden chats. The PIN is stored only as a salted PBKDF2 hash (210 000 rounds) in your own `profile_private` row, so it works on any device. Hidden chats lock again whenever the app goes to the background; their notifications say only "New message".
+
+### 4. Push notifications on Android (one-time Firebase steps)
+The Android app uses `@capacitor/push-notifications`; notifications arrive even when the app is closed (they show who wrote, never the text). While the app is open in the background it shows its own notifications without Firebase.
+1. <https://console.firebase.google.com> → your project (or **Add project**, free Spark plan).
+2. **Project settings → General → Add app → Android**. Package name: **`com.gohil78.vayro`** → Register → **Download `google-services.json`**.
+3. Give the file to the build — either:
+   - upload it to the repo as **`android-shell/android/app/google-services.json`**, or
+   - GitHub → repo **Settings → Secrets and variables → Actions → New repository secret** named **`GOOGLE_SERVICES_JSON`**, value = the whole file content.
+4. **Project settings → Service accounts → Generate new private key** → in Supabase → **Edge Functions → Secrets** add **`FCM_SERVICE_ACCOUNT`** = the whole JSON (same as section 3, step 5 below). Without it the `push` function only answers "skipped".
+5. (Website push, optional) fill `FIREBASE` and `VAPID_KEY` in `config.js` as in section 3 below. The Android app does **not** need `config.js` keys — it uses `google-services.json`.
+6. Push to `main` → the APK is rebuilt. Install it; the app asks for notification permission on start and registers the phone (Settings → Notifications shows "On").
+
+### 5. Android APK signing (needed to publish `vayro.apk` again)
+The workflow only publishes `https://github.com/Gohil78/vayro/releases/latest/download/vayro.apk` when these repo secrets exist: `ANDROID_KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`. Without them each build makes an **unsigned** APK as a workflow artifact (Actions → run → *vayro-unsigned-apk*), which must be signed before it can be installed. Use the **same keystore** that signed the current release, or phones must uninstall the old app first.
+
+---
+
 ## 1. Put the website online (GitHub Pages)
 
 1. Open the repository **Gohil78/vayro** on GitHub.
@@ -150,6 +203,8 @@ FCM_SERVICE_ACCOUNT_FILE=./firebase-service-account.json
 
 - Push needs the Firebase setup above. Until then, a closed app does not ring.
 - One active device per account. Group calls are not supported.
+- Big files (> 50 MB) go phone-to-phone only in 1:1 chats, and only while the sender's app is running.
+- Call history (Calls tab) and starred messages are kept on each device only.
 - Announcements are not end-to-end encrypted (they come from the team).
 - Message times, chat membership, read ticks and reactions are visible to the server as metadata; message text and media are not.
 
@@ -159,11 +214,16 @@ FCM_SERVICE_ACCOUNT_FILE=./firebase-service-account.json
 |---|---|
 | `index.html`, `admin.html`, `privacy.html`, `404.html`, `.nojekyll` | Pages (CSP inside) |
 | `config.js` | **Settings**: Supabase URL + publishable key, Firebase (optional), TURN, grievance contact |
-| `css/app.css` | Theme (dark + light) |
+| `css/app.css` | Theme (pure black + off-white), mobile tab bar |
 | `js/app.js` | Login, consent, profile, chat list, settings, blocked screen, sending, realtime |
 | `js/chatview.js`, `js/calls.js` | Conversation screen; voice/video calls |
 | `js/official.js` | "Vayro Official" chat and banner |
-| `js/push.js` | Optional Firebase push (hidden when not configured) |
+| `js/push.js` | Optional Firebase push (web) + native Android push |
+| `js/i18n.js`, `js/i18n-dict.js` | Languages (English, Gujarati, Hindi) |
+| `js/prefs.js` | Pin / mute / archive / hide / clear / delete chat, blocks, hidden-chats PIN |
+| `js/p2p.js`, `js/opfs-worker.js` | Big files phone-to-phone (WebRTC), streamed to disk |
+| `js/native.js` | Bridge to the Android app (notifications, keep-alive, Downloads) |
+| `supabase/migrations/` | SQL updates to paste into the Supabase SQL editor |
 | `js/admin.js` | Admin panel |
 | `js/crypto.js`, `js/store.js`, `js/media.js`, `js/emoji.js`, `js/util.js`, `js/supa.js` | Encryption, local storage, media, helpers |
 | `sw.js`, `manifest.webmanifest`, `icons/` | Installable app, offline, push display |

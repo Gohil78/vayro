@@ -9,7 +9,7 @@ export async function getClient() {
   const { createClient } = await import(CONFIG.SUPABASE_JS_URL);
   client = createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_ANON_KEY, {
     auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'pkce' },
-    realtime: { params: { eventsPerSecond: 10 } },
+    realtime: { params: { eventsPerSecond: 20 } },
   });
   return client;
 }
@@ -28,6 +28,12 @@ export async function sendTo(sb, topic, event, payload) {
   } finally {
     sb.removeChannel(ch);
   }
+}
+
+/** Expired / invalid session (the phone slept through the token refresh). */
+export function isAuthError(err) {
+  const s = `${err?.code || ''} ${err?.message || ''}`;
+  return err?.status === 401 || /PGRST30[13]|JWT|jwt|token is expired|Invalid token/i.test(s);
 }
 
 export function isNetworkError(err) {

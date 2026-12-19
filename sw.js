@@ -1,13 +1,14 @@
 // Vayro service worker: offline app shell + CDN module cache.
 // Bump VERSION when you change files so phones pick up the update.
-const VERSION = 'hush-v2.0.0';
+const VERSION = 'hush-v3.0.0';
 const SHELL = [
   './', './index.html', './privacy.html', './manifest.webmanifest', './config.js',
   './css/app.css',
   './js/app.js', './js/chatview.js', './js/calls.js', './js/crypto.js', './js/emoji.js',
   './js/media.js', './js/store.js', './js/supa.js', './js/util.js', './js/push.js', './js/official.js',
+  './js/i18n.js', './js/i18n-dict.js', './js/native.js', './js/prefs.js', './js/p2p.js', './js/opfs-worker.js',
   './admin.html', './js/admin.js',
-  './icons/icon-192.png', './icons/icon-512.png', './icons/favicon-32.png',
+  './icons/icon-192.png', './icons/icon-512.png', './icons/favicon-32.png', './icons/logo-mark.svg',
 ];
 const CDN = /^https:\/\/(esm\.sh|cdn\.jsdelivr\.net|www\.gstatic\.com\/firebasejs)\//;
 
@@ -72,12 +73,33 @@ function pushData(e) {
   return { type: d.type || 'message', title: d.title || 'Vayro', body: d.body || 'New message', chat: d.chat || '', tag: d.tag || d.chat || 'hush' };
 }
 
+// Muted / hidden chats (written by the app into IndexedDB "hush" → kv → notifyPrefs).
+function notifyPrefs() {
+  return new Promise((res) => {
+    try {
+      const r = indexedDB.open('hush');
+      r.onupgradeneeded = () => r.transaction.abort();   // never create the app's DB from here
+      r.onerror = () => res(null);
+      r.onsuccess = () => {
+        const db = r.result;
+        if (!db.objectStoreNames.contains('kv')) { db.close(); return res(null); }
+        const g = db.transaction('kv').objectStore('kv').get('notifyPrefs');
+        g.onsuccess = () => { res(g.result || null); db.close(); };
+        g.onerror = () => { res(null); db.close(); };
+      };
+    } catch { res(null); }
+  });
+}
+
 self.addEventListener('push', (e) => {
   const d = pushData(e);
   e.waitUntil((async () => {
     // If Vayro is open and visible on screen, the app already shows the message live.
     const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     if (d.type === 'message' && wins.some((w) => w.visibilityState === 'visible' && w.focused)) return;
+    const np = d.chat ? await notifyPrefs() : null;
+    if (d.type === 'message' && np?.muted?.includes(d.chat)) return;
+    if (np?.hidden?.includes(d.chat)) { d.title = 'Vayro'; d.body = 'New message'; }
     const call = d.type === 'call';
     await self.registration.showNotification(d.title, {
       body: d.body, tag: d.tag, renotify: true,

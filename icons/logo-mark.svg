@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <g>
+    <mask id="m"><rect width="512" height="512" fill="#fff"/>
+      <polyline points="178,238 238,300 338,194" fill="none" stroke="#000" stroke-width="48" stroke-linecap="round" stroke-linejoin="round"/>
+    </mask>
+    <g mask="url(#m)" fill="currentColor">
+      <rect x="84" y="92" width="344" height="292" rx="128"/>
+      <path d="M150 330 L104 438 Q100 446 108 444 L250 372 Z"/>
+    </g>
+  </g></svg>

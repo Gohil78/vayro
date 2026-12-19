@@ -42,12 +42,17 @@ import java.io.OutputStream;
  *  - back button: go back in web history, exit when there is none
  *  - saving blob:/data: downloads (a[download]) to the Downloads folder
  *  - http(s) downloads through Android's DownloadManager
+ *  - VayroNativePlugin: notifications, push display, transfer keep-alive service,
+ *    big P2P files streamed into Downloads/Vayro
  */
 public class MainActivity extends BridgeActivity {
+    /** True while Vayro is on screen (push service shows notifications only when it is not). */
+    static volatile boolean visible = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         SplashScreen.installSplashScreen(this);
+        registerPlugin(VayroNativePlugin.class);
         super.onCreate(savedInstanceState);
 
         Window window = getWindow();
@@ -124,6 +129,18 @@ public class MainActivity extends BridgeActivity {
                 view.evaluateJavascript(DOWNLOAD_SHIM, null);
             }
         });
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        visible = true;
+    }
+
+    @Override
+    public void onPause() {
+        visible = false;
+        super.onPause();
     }
 
     /** Intercepts <a download href="blob:|data:"> clicks and hands the bytes to Android. */
