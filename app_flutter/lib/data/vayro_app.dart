@@ -2,6 +2,7 @@
 // A port of the matching parts of js/app.js, talking to the same Supabase
 // tables and RPCs so app users and website users share every chat.
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
@@ -394,25 +395,73 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   // ------------------------------------------------------------ prefs (chat_prefs / blocks)
+  /// Device copy of prefs / blocks / lock, like the website's localStorage
+  /// cache: used when the server tables are missing (2026-12-19 SQL not run
+  /// yet) or unreachable, so settings still survive an app restart.
+  String get _prefsKey => 'vayro.prefs.$uid';
+
+  Future<void> _saveLocalPrefs() async {
+    try {
+      await SecureStore.write(_prefsKey, jsonEncode({
+        'chats': {for (final e in prefs.entries) e.key: e.value.raw},
+        'blocked': blocked.toList(),
+        'lock': hiddenLock?.raw,
+      }));
+    } catch (_) {}
+  }
+
   Future<void> _loadPrefs() async {
+    Map? local;
+    try {
+      final raw = await SecureStore.read(_prefsKey);
+      if (raw != null) local = jsonDecode(raw) as Map;
+    } catch (_) {}
     try {
       final rows = await sb.from('chat_prefs').select();
       prefs
         ..clear()
         ..addEntries(rows.map((r) => MapEntry(r['chat_id'] as String, ChatPref(r))));
-    } catch (_) {/* migration not applied yet: no prefs */}
+    } catch (_) {
+      // Migration not applied yet (or offline): use the device copy.
+      final chats = (local?['chats'] as Map?) ?? const {};
+      prefs
+        ..clear()
+        ..addEntries(chats.entries.map((e) => MapEntry(e.key as String, ChatPref((e.value as Map).cast<String, dynamic>()))));
+    }
     try {
       final row = await sb.from('profile_private').select('hidden_lock').maybeSingle();
       final l = row?['hidden_lock'];
       hiddenLock = l is Map ? HiddenLock(l.cast<String, dynamic>()) : null;
-    } catch (_) {}
+      final mine = local?['lock'];
+      if (hiddenLock == null && mine is Map) {
+        // Lock made while the table was missing: upload it now.
+        hiddenLock = HiddenLock(mine.cast<String, dynamic>());
+        unawaited(_uploadLock(hiddenLock!));
+      }
+    } catch (_) {
+      final l = local?['lock'];
+      hiddenLock = l is Map ? HiddenLock(l.cast<String, dynamic>()) : null;
+    }
     try {
       final rows = await sb.from('blocks').select('blocked');
       blocked
         ..clear()
         ..addAll(rows.map((r) => r['blocked'] as String));
-    } catch (_) {}
+    } catch (_) {
+      blocked
+        ..clear()
+        ..addAll(((local?['blocked'] as List?) ?? const []).whereType<String>());
+    }
+    await _saveLocalPrefs();
     await _saveNotifyPrefs();
+  }
+
+  Future<void> _uploadLock(HiddenLock lock) async {
+    try {
+      await sb.from('profile_private').upsert({'user_id': uid, 'hidden_lock': lock.raw, 'updated_at': DateTime.now().toUtc().toIso8601String()});
+    } catch (e) {
+      debugPrint('hidden lock save: $e');
+    }
   }
 
   ChatPref prefOf(String chatId) => prefs[chatId] ?? ChatPref(const {});
@@ -634,6 +683,7 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
                 prefs[p.newRecord['chat_id'] as String] = ChatPref(p.newRecord);
               }
               _saveNotifyPrefs();
+              _saveLocalPrefs();
               notifyListeners();
             })
         .subscribe((status, err) {
@@ -952,6 +1002,7 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
     prefs[chatId] = next;
     notifyListeners();
     unawaited(_saveNotifyPrefs());
+    unawaited(_saveLocalPrefs());
     try {
       await sb.from('chat_prefs').upsert(next.toRow(uid, chatId));
       return null;
@@ -1010,6 +1061,7 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
     }
     notifyListeners();
     unawaited(_saveNotifyPrefs());
+    unawaited(_saveLocalPrefs());
     try {
       final tb = sb.from('blocks');
       if (on) {
@@ -1044,11 +1096,8 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
     hiddenLock = lock;
     hiddenUnlocked = true;
     notifyListeners();
-    try {
-      await sb.from('profile_private').upsert({'user_id': uid, 'hidden_lock': lock.raw, 'updated_at': DateTime.now().toUtc().toIso8601String()});
-    } catch (e) {
-      debugPrint('hidden lock save: $e');
-    }
+    await _saveLocalPrefs();
+    await _uploadLock(lock);
   }
 
   int _badTries = 0;

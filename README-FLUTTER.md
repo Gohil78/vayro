@@ -155,6 +155,9 @@ Until you do this, the public download stays the old app. Nothing changes for us
   Mark as read / unread, Archive / Unarchive, Hide / Unhide, View profile / Group info,
   Block / Unblock, Clear chat, Delete chat. Saved to `chat_prefs` and `blocks` exactly like
   `js/prefs.js`, so the website shows the same state (and the other way round).
+  **Needs `supabase/migrations/2026-12-19-features.sql` to be run once** (tables `chat_prefs`,
+  `blocks`, `profile_private`, `reports`). Until then the app keeps these settings on the phone
+  only (like the website does) and uploads the hidden-chats lock once the table exists.
 - **Hidden chats**: the first "Hide chat" asks for a **PIN (4–8 digits) or password (6+)**.
   To open them: **pull the chat list down, then press and hold the "Chats" title within 8 seconds**
   (same as the website). The lock is the website's format (PBKDF2-SHA256, 210 000 rounds, random
