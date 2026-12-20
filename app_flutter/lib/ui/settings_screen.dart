@@ -55,17 +55,21 @@ class SettingsBody extends StatelessWidget {
         title: Text(t('Starred messages')),
         onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const StarredScreen())),
       ),
+      ListTile(
+        leading: const Icon(Icons.lock_reset_rounded),
+        title: Text(t('Change password')),
+        subtitle: Text(app.me?.email ?? '', maxLines: 1, overflow: TextOverflow.ellipsis),
+        onTap: () => changePasswordSheet(context),
+      ),
       head(t('Privacy')),
       ListTile(
         leading: const Icon(Icons.visibility_off_outlined),
         title: Text(t('Hidden chats')),
         trailing: Text(lock == null ? t('Set PIN') : (lock.isPin ? t('PIN set — change') : t('Password set — change')), style: TextStyle(color: vc.muted, fontSize: 13)),
         onTap: () async {
-          if (lock == null) {
-            await setupHiddenLock(context, first: true);
-          } else if (await unlockHiddenDialog(context) && context.mounted) {
-            await setupHiddenLock(context);
-          }
+          // Changing an existing lock asks for the current PIN / password
+          // inside the sheet (even when hidden chats are unlocked).
+          await setupHiddenLock(context, first: lock == null);
         },
       ),
       ListTile(
@@ -232,6 +236,97 @@ class StarredScreen extends StatelessWidget {
                 );
               },
             ),
+    );
+  }
+}
+
+
+/// Change the account password: current password, new one twice.
+Future<void> changePasswordSheet(BuildContext context) async {
+  final ok = await showModalBottomSheet<bool>(context: context, isScrollControlled: true, builder: (_) => const _ChangePassword());
+  if (ok == true && context.mounted) toast(context, t('Password changed'));
+}
+
+class _ChangePassword extends StatefulWidget {
+  const _ChangePassword();
+  @override
+  State<_ChangePassword> createState() => _ChangePasswordState();
+}
+
+class _ChangePasswordState extends State<_ChangePassword> {
+  final _cur = TextEditingController();
+  final _a = TextEditingController();
+  final _b = TextEditingController();
+  String? _msg;
+  bool _busy = false;
+  bool _show = false;
+
+  @override
+  void dispose() {
+    _cur.dispose();
+    _a.dispose();
+    _b.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (_busy) return;
+    if (_cur.text.isEmpty) {
+      setState(() => _msg = t('Enter your current password.'));
+      return;
+    }
+    if (_a.text.length < 8) {
+      setState(() => _msg = t('Use at least 8 characters for your password.'));
+      return;
+    }
+    if (_a.text != _b.text) {
+      setState(() => _msg = t('The two entries do not match.'));
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _msg = null;
+    });
+    final err = await context.read<VayroApp>().changePassword(_cur.text, _a.text);
+    if (!mounted) return;
+    if (err == null) {
+      Navigator.pop(context, true);
+      return;
+    }
+    setState(() {
+      _busy = false;
+      _msg = err;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    InputDecoration deco(String hint) => InputDecoration(
+          hintText: hint,
+          suffixIcon: IconButton(
+            icon: Icon(_show ? Icons.visibility_off_outlined : Icons.visibility_outlined),
+            onPressed: () => setState(() => _show = !_show),
+          ),
+        );
+    return Padding(
+      padding: EdgeInsets.fromLTRB(20, 0, 20, MediaQuery.viewInsetsOf(context).bottom + 20),
+      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const Icon(Icons.lock_reset_rounded, size: 34),
+        const SizedBox(height: 8),
+        Text(t('Change password'), textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleLarge),
+        const SizedBox(height: 14),
+        TextField(controller: _cur, obscureText: !_show, autofocus: true, autofillHints: const [AutofillHints.password], decoration: deco(t('Current password'))),
+        const SizedBox(height: 10),
+        TextField(controller: _a, obscureText: !_show, autofillHints: const [AutofillHints.newPassword], decoration: deco(t('New password (at least 8 characters)'))),
+        const SizedBox(height: 10),
+        TextField(controller: _b, obscureText: !_show, decoration: deco(t('Repeat it')), onSubmitted: (_) => _save()),
+        if (_msg != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_msg!, style: TextStyle(color: context.vc.danger))),
+        const SizedBox(height: 14),
+        FilledButton(
+          onPressed: _busy ? null : _save,
+          child: _busy ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)) : Text(t('Save')),
+        ),
+      ]),
     );
   }
 }

@@ -115,7 +115,14 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
   final Map<String, (DateTime, List<Member>)> _members = {};
   final Set<String> _seenInserts = {};
   RealtimeChannel? _db;
+  RealtimeChannel? _prefsCh;
   RealtimeChannel? _presence;
+
+  /// True while the realtime channel for new messages is joined. When it is
+  /// not (no network, Realtime refused the join), open chats and the chat list
+  /// poll the database so messages still arrive without a manual refresh.
+  bool realtimeOk = false;
+  Timer? _pollTimer;
   Timer? _seenTimer;
   Timer? _refreshTimer;
   Timer? _deliveredTimer;
@@ -209,10 +216,12 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void _teardown() {
-    for (final ch in [_db, _presence]) {
+    for (final ch in [_db, _prefsCh, _presence]) {
       if (ch != null) sb.removeChannel(ch);
     }
-    _db = _presence = null;
+    _db = _prefsCh = _presence = null;
+    realtimeOk = false;
+    _pollTimer?.cancel();
     _seenTimer?.cancel();
     _refreshTimer?.cancel();
     _deliveredTimer?.cancel();
@@ -303,6 +312,48 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
       return e.message;
     } catch (e) {
       return e.toString();
+    }
+  }
+
+  /// Change the account password. The current password is checked first with
+  /// a separate, throw-away sign-in (so this phone's session is not touched),
+  /// then the new one is saved with updateUser. Returns an error text or null.
+  Future<String?> changePassword(String current, String next) async {
+    final email = sb.auth.currentUser?.email;
+    if (email == null || email.isEmpty) return t('This account has no email address, so its password can’t be changed here.');
+    if (next.length < 8) return t('Use at least 8 characters for your password.');
+    if (next == current) return t('The new password must be different from the current one.');
+    final check = SupabaseClient(VayroConfig.supabaseUrl, VayroConfig.supabaseKey, authOptions: const AuthClientOptions(autoRefreshToken: false));
+    try {
+      await check.auth.signInWithPassword(email: email, password: current);
+    } on AuthException catch (e) {
+      final m = e.message.toLowerCase();
+      if (m.contains('invalid') || m.contains('credentials') || e.statusCode == '400') return t('The current password is wrong.');
+      return e.message;
+    } catch (e) {
+      return t('No connection. Try again.');
+    } finally {
+      // End only that check session (scope local), never this phone's.
+      try {
+        await check.auth.signOut(scope: SignOutScope.local);
+      } catch (_) {}
+      try {
+        await check.dispose();
+      } catch (_) {}
+    }
+    try {
+      await SessionSync.ensureFresh(sb.auth);
+    } catch (_) {}
+    try {
+      await sb.auth.updateUser(UserAttributes(password: next));
+      return null;
+    } on AuthException catch (e) {
+      final m = e.message.toLowerCase();
+      if (m.contains('weak') || m.contains('at least')) return e.message;
+      if (m.contains('reauthentication')) return t('The server asks for an email confirmation before changing the password. Turn off “Secure password change” in Supabase → Authentication, or change it on the website.');
+      return e.message;
+    } catch (e) {
+      return t('No connection. Try again.');
     }
   }
 
@@ -656,6 +707,11 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
   void _subscribe() {
     final eqMe = PostgresChangeFilter(type: PostgresChangeFilterType.eq, column: 'user_id', value: uid);
     var wasDown = false;
+    // Core channel: only tables that exist since the first schema. Realtime
+    // refuses a WHOLE channel when one of its tables is missing, so the
+    // optional 2026-12-19 tables (chat_prefs, blocks) get their own channel
+    // below. Before this split, a missing chat_prefs table meant no new
+    // message ever arrived live.
     _db = sb
         .channel('db:$uid')
         .onPostgresChanges(event: PostgresChangeEvent.insert, schema: 'public', table: 'messages', callback: (p) => _onInsert(p.newRecord))
@@ -671,6 +727,22 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
               _events.add(ReactionChanged(del ? p.oldRecord : p.newRecord, del));
             })
         .onPostgresChanges(event: PostgresChangeEvent.insert, schema: 'public', table: 'broadcasts', callback: (_) => loadAnnouncements())
+        .subscribe((status, err) {
+      if (status == RealtimeSubscribeStatus.subscribed) {
+        realtimeOk = true;
+        if (wasDown) {
+          wasDown = false;
+          loadChats();
+          _events.add(const Resync());
+        }
+      }
+      if (status == RealtimeSubscribeStatus.channelError || status == RealtimeSubscribeStatus.timedOut || status == RealtimeSubscribeStatus.closed) {
+        realtimeOk = false;
+        wasDown = true;
+      }
+    });
+    _prefsCh = sb
+        .channel('prefs:$uid')
         .onPostgresChanges(
             event: PostgresChangeEvent.all,
             schema: 'public',
@@ -686,14 +758,24 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
               _saveLocalPrefs();
               notifyListeners();
             })
-        .subscribe((status, err) {
-      if (status == RealtimeSubscribeStatus.subscribed && wasDown) {
-        wasDown = false;
-        loadChats();
-      }
-      if (status == RealtimeSubscribeStatus.channelError || status == RealtimeSubscribeStatus.timedOut) wasDown = true;
+        .subscribe();
+    // Safety net: while realtime is down, refresh the chat list every 8 s
+    // (open chats poll on their own, see ChatController).
+    _pollTimer?.cancel();
+    _pollTimer = Timer.periodic(const Duration(seconds: 8), (_) {
+      if (!realtimeOk && resumed && me != null) unawaited(loadChats());
     });
   }
+
+  /// Messages of one chat newer than `since` (polling fallback for missed
+  /// realtime inserts), oldest first.
+  Future<List<Map<String, dynamic>>> fetchNewer(String chatId, String since) async {
+    final rows = await sb.from('messages').select().eq('chat_id', chatId).gt('created_at', since).order('created_at', ascending: true).limit(50);
+    return rows;
+  }
+
+  /// Handle a row found by polling exactly like a realtime insert.
+  Future<void> injectInsert(Map<String, dynamic> row) => _onInsert(row);
 
   Future<void> _onInsert(Map<String, dynamic> row) async {
     final chatId = row['chat_id'] as String?;
@@ -897,7 +979,7 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
         _bump(chatId, m.row, Decrypted(payload: payload));
         changed();
       } catch (e) {
-        final auth = e is PostgrestException && (e.code == 'PGRST301' || e.code == 'PGRST303' || (e.message.contains('JWT')));
+        final auth = (e is PostgrestException && (e.code == 'PGRST301' || e.code == 'PGRST303' || (e.message.contains('JWT')))) || (e is UploadFailure && e.message.startsWith('Your login expired'));
         if (!retried && auth) {
           try {
             await sb.auth.refreshSession();
@@ -905,7 +987,14 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
           return deliver(retried: true);
         }
         final blockedErr = e.toString().contains('blocked');
-        _fail(m, changed, blockedErr ? 'You can’t message this contact.' : 'Not sent. Tap to retry.');
+        _fail(
+            m,
+            changed,
+            blockedErr
+                ? 'You can’t message this contact.'
+                : e is UploadFailure
+                    ? 'File not sent: ${e.message} Tap to retry.'
+                    : 'Not sent. Tap to retry.');
         m.retry = () async {
           m.failed = false;
           m.pending = true;

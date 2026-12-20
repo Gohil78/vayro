@@ -1,6 +1,10 @@
 // Translations (Gujarati, Hindi). Keys are the English strings used with t().
 // To add a string: wrap it in t('…') in the code, then add it here (missing ones fall back to English).
 export const GU = {
+ "Current PIN": "હાલનો PIN",
+ "Current password": "હાલનો પાસવર્ડ",
+ "Enter your current PIN or password first.": "પહેલાં તમારો હાલનો PIN કે પાસવર્ડ લખો.",
+ "The current PIN or password is wrong.": "હાલનો PIN કે પાસવર્ડ ખોટો છે.",
  "Unlocking your chats…": "તમારી ચેટ ખોલી રહ્યા છીએ…",
  "Could not connect": "કનેક્ટ થઈ શક્યું નહીં",
  "New device, new keys": "નવું ડિવાઇસ, નવી કી",
@@ -427,6 +431,10 @@ export const GU = {
  "Symbols": "ચિહ્નો"
 };
 export const HI = {
+ "Current PIN": "मौजूदा PIN",
+ "Current password": "मौजूदा पासवर्ड",
+ "Enter your current PIN or password first.": "पहले अपना मौजूदा PIN या पासवर्ड डालें.",
+ "The current PIN or password is wrong.": "मौजूदा PIN या पासवर्ड गलत है.",
  "Unlocking your chats…": "आपकी चैट खोली जा रही हैं…",
  "Could not connect": "कनेक्ट नहीं हो सका",
  "New device, new keys": "नया डिवाइस, नई कुंजी",

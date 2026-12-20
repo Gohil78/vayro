@@ -1,8 +1,10 @@
-// Handles FCM data pushes when the app is closed or in the background.
+// Handles FCM pushes when the app is closed or in the background.
 //
-// The Supabase `push` Edge Function sends DATA-only messages
-// {type, title, body, chat, tag} (never message text), and the 2026-12-20
-// `push-file` function adds {type:'file', msg, kind, size}. Here the phone
+// The `push-message` Edge Function (supabase/functions/push-message) sends a
+// push with a NOTIFICATION part ("Sender" / "New message", so Android shows it
+// even if this code can't run) and a DATA part {type, chat, msg, kind, title,
+// body, tag}. The older `push` function sends DATA-only {type, title, body,
+// chat, tag} (never message text). Here the phone
 // signs in with its saved session, fetches the new message, DECRYPTS it with
 // this device's key and shows "Sender: text" like WhatsApp. If anything fails
 // it falls back to "<title>: New message". Muted chats are skipped, hidden
@@ -26,20 +28,22 @@ Future<void> firebaseBackgroundHandler(RemoteMessage message) async {
   try {
     if (Firebase.apps.isEmpty) await Firebase.initializeApp();
   } catch (_) {}
-  await handlePushData(message.data);
+  // Android already showed the push's own notification ("New message"):
+  // replace it quietly with the decrypted one.
+  await handlePushData(message.data, systemShown: message.notification != null);
 }
 
 Future<void> _queue = Future.value();
 
 /// Shared by the background handler. Never throws. Pushes are handled one at a
 /// time so two pushes for the same message never notify twice.
-Future<void> handlePushData(Map<String, dynamic> data) {
-  final next = _queue.then((_) => _handle(data));
+Future<void> handlePushData(Map<String, dynamic> data, {bool systemShown = false}) {
+  final next = _queue.then((_) => _handle(data, systemShown));
   _queue = next.catchError((_) {});
   return next;
 }
 
-Future<void> _handle(Map<String, dynamic> data) async {
+Future<void> _handle(Map<String, dynamic> data, bool systemShown) async {
   final type = (data['type'] as String?) ?? 'message';
   final chat = (data['chat'] as String?) ?? '';
   final title = (data['title'] as String?)?.trim();
@@ -61,8 +65,13 @@ Future<void> _handle(Map<String, dynamic> data) async {
       await Notifier.showSimple(chatId: chat, title: title?.isNotEmpty == true ? title! : 'Vayro', body: (data['body'] as String?) ?? 'New message');
       return;
     }
-    if (np['muted']!.contains(chat)) return;
-    final ok = await _decryptAndShow(data, chat);
+    if (np['muted']!.contains(chat)) {
+      if (systemShown) await Notifier.cancelSystem(chat);
+      return;
+    }
+    final ok = await _decryptAndShow(data, chat, systemShown);
+    if (ok && systemShown) await Notifier.cancelSystem(chat);
+    if (!ok && systemShown) return; // keep Android's own "New message" notification
     if (!ok) {
       if (hiddenLocal) {
         await Notifier.showSimple(chatId: chat, title: 'Vayro', body: 'New message');
@@ -80,7 +89,7 @@ Future<void> _handle(Map<String, dynamic> data) async {
 }
 
 /// Returns true when it showed a notification (or deliberately showed none).
-Future<bool> _decryptAndShow(Map<String, dynamic> data, String chat) async {
+Future<bool> _decryptAndShow(Map<String, dynamic> data, String chat, bool silent) async {
   if (chat.isEmpty) return false;
   final stored = await SecureStore.read(SecureSessionStorage.key);
   if (stored == null) return false;
@@ -165,6 +174,7 @@ Future<bool> _decryptAndShow(Map<String, dynamic> data, String chat) async {
         groupTitle: groupTitle,
         hidden: hidden,
         at: DateTime.tryParse((row['created_at'] as String?) ?? '')?.toLocal(),
+        silent: silent,
       );
       shown = true;
     }

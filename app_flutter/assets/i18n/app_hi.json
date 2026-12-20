@@ -33,5 +33,19 @@
  "Activity": "गतिविधि",
  "Travel": "यात्रा",
  "Objects": "चीज़ें",
- "Symbols": "चिह्न"
+ "Symbols": "चिह्न",
+ "This account has no email address, so its password can’t be changed here.": "इस अकाउंट में ईमेल पता नहीं है, इसलिए यहाँ इसका पासवर्ड नहीं बदला जा सकता.",
+ "The new password must be different from the current one.": "नया पासवर्ड मौजूदा पासवर्ड से अलग होना चाहिए.",
+ "The current password is wrong.": "मौजूदा पासवर्ड गलत है.",
+ "No connection. Try again.": "कनेक्शन नहीं है. फिर से कोशिश करें.",
+ "The server asks for an email confirmation before changing the password. Turn off “Secure password change” in Supabase → Authentication, or change it on the website.": "पासवर्ड बदलने से पहले सर्वर ईमेल पुष्टि माँगता है. Supabase → Authentication में “Secure password change” बंद करें, या वेबसाइट पर बदलें.",
+ "Enter your current PIN or password first.": "पहले अपना मौजूदा PIN या पासवर्ड डालें.",
+ "The current PIN or password is wrong.": "मौजूदा PIN या पासवर्ड गलत है.",
+ "Current PIN": "मौजूदा PIN",
+ "Current password": "मौजूदा पासवर्ड",
+ "Change password": "पासवर्ड बदलें",
+ "Password changed": "पासवर्ड बदल गया",
+ "Enter your current password.": "अपना मौजूदा पासवर्ड डालें.",
+ "New password (at least 8 characters)": "नया पासवर्ड (कम से कम 8 अक्षर)",
+ "Use at least 8 characters for your password.": "पासवर्ड के लिए कम से कम 8 अक्षर इस्तेमाल करें."
 }

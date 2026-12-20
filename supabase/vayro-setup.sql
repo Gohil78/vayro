@@ -1,0 +1,396 @@
+-- =====================================================================
+-- Vayro — ONE setup / repair file for the Supabase project (2026-12-20).
+--
+-- Supabase → SQL Editor → New query → paste this WHOLE file → Run.
+-- Safe to run again and again: everything is "if not exists",
+-- "create or replace" or "drop … if exists" first. It never deletes data.
+--
+-- It contains:
+--   A. The 2026-12-19 tables (chat_prefs, blocks, profile_private, reports)
+--      + block rules. Without chat_prefs/blocks the apps' realtime channel
+--      was refused, so new messages only showed after a refresh.
+--   B. Realtime: makes sure messages, receipts, reactions, chat_members,
+--      broadcasts, chat_prefs and blocks are in the supabase_realtime publication.
+--   C. File storage: makes sure the private "media" bucket (50 MB per file)
+--      and the "avatars" bucket exist, and that chat members can upload,
+--      download and delete files of their own chats (media/<chat>/<user>/…).
+--   D. Push notifications for every new message (app closed or in the
+--      background): device-token view, a Vault secret, and a trigger on
+--      messages that calls the Edge Function `push-message`.
+--      Also needs: deploy supabase/functions/push-message (Verify JWT OFF)
+--      and the Edge Function secret FCM_SERVICE_ACCOUNT. See README-FLUTTER.md.
+--
+-- Replaces running supabase/migrations/2026-12-19-features.sql and
+-- 2026-12-20-flutter-file-push.sql by hand (its file-only trigger is removed:
+-- push-message covers files too).
+-- =====================================================================
+
+-- ---------------------------------------------------------------------
+-- A. 2026-12-19 features
+-- ---------------------------------------------------------------------
+-- A1. chat_prefs ---------------------------------------------------------
+create table if not exists public.chat_prefs (
+  user_id       uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  chat_id       uuid not null,
+  pinned_at     timestamptz,
+  muted_until   timestamptz,
+  archived      boolean not null default false,
+  hidden        boolean not null default false,
+  marked_unread boolean not null default false,
+  cleared_at    timestamptz,
+  deleted_at    timestamptz,
+  updated_at    timestamptz not null default now(),
+  primary key (user_id, chat_id)
+);
+alter table public.chat_prefs enable row level security;
+drop policy if exists "chat_prefs own rows" on public.chat_prefs;
+create policy "chat_prefs own rows" on public.chat_prefs
+  for all to authenticated
+  using (user_id = (select auth.uid()))
+  with check (user_id = (select auth.uid()));
+grant select, insert, update, delete on public.chat_prefs to authenticated;
+
+-- A2. blocks ---------------------------------------------------------------
+create table if not exists public.blocks (
+  blocker    uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  blocked    uuid not null references auth.users(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (blocker, blocked),
+  check (blocker <> blocked)
+);
+alter table public.blocks enable row level security;
+drop policy if exists "blocks own rows" on public.blocks;
+create policy "blocks own rows" on public.blocks
+  for all to authenticated
+  using (blocker = (select auth.uid()))
+  with check (blocker = (select auth.uid()));
+grant select, insert, delete on public.blocks to authenticated;
+
+-- true when a blocked b, or b blocked a
+create or replace function public.vayro_is_blocked(a uuid, b uuid)
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.blocks
+                 where (blocker = a and blocked = b) or (blocker = b and blocked = a));
+$$;
+revoke all on function public.vayro_is_blocked(uuid, uuid) from public, anon;
+grant execute on function public.vayro_is_blocked(uuid, uuid) to authenticated;
+
+-- true when `who` may not post in a one-to-one chat because of a block
+-- (groups are not affected, like WhatsApp)
+create or replace function public.vayro_blocked_in_chat(p_chat uuid, who uuid)
+returns boolean language sql stable security definer set search_path = public as $$
+  select (select count(*) from public.chat_members where chat_id = p_chat) = 2
+     and exists (select 1 from public.chat_members m
+                 where m.chat_id = p_chat and m.user_id <> who
+                   and public.vayro_is_blocked(who, m.user_id));
+$$;
+revoke all on function public.vayro_blocked_in_chat(uuid, uuid) from public, anon;
+grant execute on function public.vayro_blocked_in_chat(uuid, uuid) to authenticated;
+
+-- A3. enforcement ------------------------------------------------------------
+create or replace function public.vayro_messages_block_guard()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if new.sender_id is not null and public.vayro_blocked_in_chat(new.chat_id, new.sender_id) then
+    raise exception 'blocked: you cannot message this contact' using errcode = '42501';
+  end if;
+  return new;
+end $$;
+drop trigger if exists vayro_messages_block_guard on public.messages;
+create trigger vayro_messages_block_guard before insert on public.messages
+  for each row execute function public.vayro_messages_block_guard();
+
+drop policy if exists "no messages when blocked" on public.messages;
+create policy "no messages when blocked" on public.messages
+  as restrictive for insert to authenticated
+  with check (not public.vayro_blocked_in_chat(chat_id, (select auth.uid())));
+
+-- calls: drop the push "ring" row when caller and callee have a block
+create or replace function public.vayro_call_ping_guard()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if auth.uid() is not null and public.vayro_is_blocked(auth.uid(), new.callee) then
+    return null;
+  end if;
+  return new;
+end $$;
+do $$ begin
+  if to_regclass('public.call_pings') is not null then
+    execute 'drop trigger if exists vayro_call_ping_guard on public.call_pings';
+    execute 'create trigger vayro_call_ping_guard before insert on public.call_pings for each row execute function public.vayro_call_ping_guard()';
+  end if;
+end $$;
+
+-- A4. profile_private (hidden chats lock) ------------------------------------
+-- Profiles are readable by your contacts, so the PIN hash lives in its own
+-- owner-only row instead. Value: {"v":1,"kind":"pin|password","salt":b64,"iter":n,"hash":b64}
+create table if not exists public.profile_private (
+  user_id     uuid primary key default auth.uid() references auth.users(id) on delete cascade,
+  hidden_lock jsonb,
+  updated_at  timestamptz not null default now()
+);
+alter table public.profile_private enable row level security;
+drop policy if exists "profile_private own row" on public.profile_private;
+create policy "profile_private own row" on public.profile_private
+  for all to authenticated
+  using (user_id = (select auth.uid()))
+  with check (user_id = (select auth.uid()));
+grant select, insert, update, delete on public.profile_private to authenticated;
+
+-- A5. reports -----------------------------------------------------------------
+create table if not exists public.reports (
+  id          bigint generated always as identity primary key,
+  reporter    uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  reported    uuid not null references auth.users(id) on delete cascade,
+  chat_id     uuid,
+  reason      text check (char_length(reason) <= 1000),
+  created_at  timestamptz not null default now()
+);
+alter table public.reports enable row level security;
+drop policy if exists "reports insert own" on public.reports;
+create policy "reports insert own" on public.reports
+  for insert to authenticated with check (reporter = (select auth.uid()));
+drop policy if exists "reports admins read" on public.reports;
+create policy "reports admins read" on public.reports
+  for select to authenticated
+  using (exists (select 1 from public.admins a where a.user_id = (select auth.uid())));
+grant insert, select on public.reports to authenticated;
+
+-- A6. realtime ----------------------------------------------------------------
+do $$ begin
+  begin execute 'alter publication supabase_realtime add table public.chat_prefs'; exception when others then null; end;
+  begin execute 'alter publication supabase_realtime add table public.blocks'; exception when others then null; end;
+end $$;
+
+
+-- ---------------------------------------------------------------------
+-- B. Realtime publication (idempotent)
+-- ---------------------------------------------------------------------
+do $$
+declare
+  t text;
+begin
+  if not exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
+    execute 'create publication supabase_realtime';
+  end if;
+  foreach t in array array['messages', 'receipts', 'reactions', 'chat_members', 'broadcasts', 'chat_prefs', 'blocks'] loop
+    if to_regclass('public.' || t) is not null
+       and not exists (select 1 from pg_publication_tables
+                       where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t) then
+      execute format('alter publication supabase_realtime add table public.%I', t);
+      raise notice 'vayro: realtime turned on for public.%', t;
+    end if;
+  end loop;
+end $$;
+
+-- ---------------------------------------------------------------------
+-- C. Storage buckets + policies for chat files
+--    Path format (website and app): media/<chat_id>/<sender_id>/<uuid>.bin
+--    These policies only ADD access for members of that chat; existing
+--    policies are left as they are.
+-- ---------------------------------------------------------------------
+insert into storage.buckets (id, name, public, file_size_limit)
+values ('media', 'media', false, 52428800)
+on conflict (id) do nothing;
+
+insert into storage.buckets (id, name, public)
+values ('avatars', 'avatars', true)
+on conflict (id) do nothing;
+
+create or replace function public.vayro_is_chat_member(p_chat text, p_user uuid)
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.chat_members m
+                 where m.chat_id::text = p_chat and m.user_id = p_user);
+$$;
+revoke all on function public.vayro_is_chat_member(text, uuid) from public, anon;
+grant execute on function public.vayro_is_chat_member(text, uuid) to authenticated;
+
+drop policy if exists "vayro media upload own chat" on storage.objects;
+create policy "vayro media upload own chat" on storage.objects
+  for insert to authenticated
+  with check (
+    bucket_id = 'media'
+    and (storage.foldername(name))[2] = (select auth.uid())::text
+    and public.vayro_is_chat_member((storage.foldername(name))[1], (select auth.uid()))
+  );
+
+drop policy if exists "vayro media read own chat" on storage.objects;
+create policy "vayro media read own chat" on storage.objects
+  for select to authenticated
+  using (
+    bucket_id = 'media'
+    and public.vayro_is_chat_member((storage.foldername(name))[1], (select auth.uid()))
+  );
+
+drop policy if exists "vayro media delete own chat" on storage.objects;
+create policy "vayro media delete own chat" on storage.objects
+  for delete to authenticated
+  using (
+    bucket_id = 'media'
+    and public.vayro_is_chat_member((storage.foldername(name))[1], (select auth.uid()))
+  );
+
+-- ---------------------------------------------------------------------
+-- D. Push notifications for new messages (Edge Function push-message)
+-- ---------------------------------------------------------------------
+create extension if not exists pg_net with schema extensions;
+
+-- D1. Shared secret between this database and push-message (kept in Vault,
+--     made once automatically; nothing to copy by hand).
+do $$
+begin
+  if not exists (select 1 from vault.secrets where name = 'vayro_push_secret') then
+    perform vault.create_secret(replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', ''), 'vayro_push_secret',
+                                'Shared secret between the messages push trigger and the push-message Edge Function');
+  end if;
+end $$;
+
+create or replace function public.vayro_push_secret()
+returns text language sql stable security definer set search_path = public as $$
+  select decrypted_secret from vault.decrypted_secrets where name = 'vayro_push_secret' limit 1;
+$$;
+revoke all on function public.vayro_push_secret() from public, anon, authenticated;
+grant execute on function public.vayro_push_secret() to service_role;
+
+-- D2. Device tokens. The apps save their FCM token with
+--     register_push_token(p_token, p_platform). If that function already
+--     exists (from schema.sql) its table is used; otherwise a new table
+--     public.device_tokens and the two functions are created here.
+create table if not exists public.device_tokens (
+  token      text primary key,
+  user_id    uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  platform   text not null default 'android',
+  updated_at timestamptz not null default now()
+);
+alter table public.device_tokens enable row level security;
+drop policy if exists "device_tokens own rows" on public.device_tokens;
+create policy "device_tokens own rows" on public.device_tokens
+  for all to authenticated
+  using (user_id = (select auth.uid()))
+  with check (user_id = (select auth.uid()));
+create index if not exists device_tokens_user on public.device_tokens (user_id);
+
+do $$
+begin
+  if not exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+                 where n.nspname = 'public' and p.proname = 'register_push_token') then
+    execute $f$
+      create function public.register_push_token(p_token text, p_platform text default 'android')
+      returns void language sql security definer set search_path = public as $b$
+        insert into public.device_tokens (token, user_id, platform, updated_at)
+        values (p_token, auth.uid(), coalesce(p_platform, 'android'), now())
+        on conflict (token) do update set user_id = excluded.user_id, platform = excluded.platform, updated_at = now();
+      $b$ $f$;
+    execute 'revoke all on function public.register_push_token(text, text) from public, anon';
+    execute 'grant execute on function public.register_push_token(text, text) to authenticated';
+    raise notice 'vayro: created register_push_token() on public.device_tokens';
+  end if;
+  if not exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+                 where n.nspname = 'public' and p.proname = 'unregister_push_token') then
+    execute $f$
+      create function public.unregister_push_token(p_token text)
+      returns void language sql security definer set search_path = public as $b$
+        delete from public.device_tokens where token = p_token and user_id = auth.uid();
+      $b$ $f$;
+    execute 'revoke all on function public.unregister_push_token(text) from public, anon';
+    execute 'grant execute on function public.unregister_push_token(text) to authenticated';
+  end if;
+end $$;
+
+-- D3. vayro_push_targets(user_id, token, platform): one view over the token
+--     table that register_push_token() writes to, plus a helper that deletes
+--     a token FCM says is gone. Both for the Edge Function (service role) only.
+do $$
+declare
+  src text;
+  tbl text := 'device_tokens';
+  ucol text;
+  pcol text;
+  m text[];
+begin
+  select p.prosrc into src
+    from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+   where n.nspname = 'public' and p.proname = 'register_push_token'
+   limit 1;
+  m := regexp_match(coalesce(src, ''), 'insert\s+into\s+(?:public\.)?"?([A-Za-z0-9_]+)"?', 'i');
+  if m is not null and to_regclass('public.' || m[1]) is not null then
+    tbl := m[1];
+  end if;
+  select column_name into ucol from information_schema.columns
+   where table_schema = 'public' and table_name = tbl and column_name in ('user_id', 'uid', 'owner', 'user')
+   order by array_position(array['user_id', 'uid', 'owner', 'user'], column_name::text) limit 1;
+  select column_name into pcol from information_schema.columns
+   where table_schema = 'public' and table_name = tbl and column_name = 'platform';
+  if ucol is null or not exists (select 1 from information_schema.columns
+                                  where table_schema = 'public' and table_name = tbl and column_name = 'token') then
+    raise warning 'vayro: table public.% has no (user_id, token) columns; falling back to public.device_tokens', tbl;
+    tbl := 'device_tokens'; ucol := 'user_id'; pcol := 'platform';
+  end if;
+  execute 'drop view if exists public.vayro_push_targets';
+  execute format('create view public.vayro_push_targets as select %I as user_id, token, %s as platform from public.%I',
+                 ucol, coalesce(quote_ident(pcol), 'null::text'), tbl);
+  execute 'revoke all on public.vayro_push_targets from public, anon, authenticated';
+  execute 'grant select on public.vayro_push_targets to service_role';
+  execute format($f$
+    create or replace function public.vayro_drop_push_token(p_token text)
+    returns void language sql security definer set search_path = public as $b$
+      delete from public.%I where token = p_token;
+    $b$ $f$, tbl);
+  execute 'revoke all on function public.vayro_drop_push_token(text) from public, anon, authenticated';
+  execute 'grant execute on function public.vayro_drop_push_token(text) to service_role';
+  raise notice 'vayro: push tokens are read from public.%', tbl;
+end $$;
+
+-- D4. The trigger: after any new message, ask push-message to notify the
+--     receivers. It never blocks or fails the insert.
+create or replace function public.vayro_message_push()
+returns trigger language plpgsql security definer set search_path = public, extensions as $$
+declare
+  secret text;
+begin
+  if new.deleted_at is not null or new.sender_id is null then
+    return new;
+  end if;
+  secret := public.vayro_push_secret();
+  if secret is null then
+    return new;
+  end if;
+  perform net.http_post(
+    url := 'https://etgfticjyybdmqpduwif.supabase.co/functions/v1/push-message',
+    headers := jsonb_build_object('Content-Type', 'application/json', 'x-vayro-secret', secret),
+    body := jsonb_build_object('message_id', new.id),
+    timeout_milliseconds := 8000
+  );
+  return new;
+exception when others then
+  return new;
+end $$;
+
+drop trigger if exists vayro_message_push on public.messages;
+create trigger vayro_message_push after insert on public.messages
+  for each row execute function public.vayro_message_push();
+
+-- The 2026-12-20 file-only push is covered by push-message now.
+drop trigger if exists vayro_file_push on public.messages;
+
+-- D5. Tell about other triggers on messages that also call a push function
+--     (for example the first `push` function from schema.sql). They are left
+--     alone; the app de-duplicates, but you can drop one with the command shown.
+do $$
+declare
+  r record;
+begin
+  for r in
+    select t.tgname, p.proname
+      from pg_trigger t
+      join pg_proc p on p.oid = t.tgfoid
+     where t.tgrelid = 'public.messages'::regclass and not t.tgisinternal
+       and t.tgname not in ('vayro_message_push', 'vayro_messages_block_guard')
+       and p.prosrc ilike '%functions/v1/push%'
+  loop
+    raise notice 'vayro: trigger % (function %) on messages also sends pushes. To keep only push-message: drop trigger if exists % on public.messages;', r.tgname, r.proname, r.tgname;
+  end loop;
+end $$;
+
+-- Done. To turn message pushes off later:
+--   drop trigger if exists vayro_message_push on public.messages;

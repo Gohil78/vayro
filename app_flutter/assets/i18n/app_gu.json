@@ -33,5 +33,19 @@
  "Activity": "પ્રવૃત્તિ",
  "Travel": "પ્રવાસ",
  "Objects": "વસ્તુઓ",
- "Symbols": "ચિહ્નો"
+ "Symbols": "ચિહ્નો",
+ "This account has no email address, so its password can’t be changed here.": "આ એકાઉન્ટમાં ઇમેઇલ સરનામું નથી, તેથી અહીં તેનો પાસવર્ડ બદલી શકાતો નથી.",
+ "The new password must be different from the current one.": "નવો પાસવર્ડ હાલના પાસવર્ડથી અલગ હોવો જોઈએ.",
+ "The current password is wrong.": "હાલનો પાસવર્ડ ખોટો છે.",
+ "No connection. Try again.": "કનેક્શન નથી. ફરી પ્રયાસ કરો.",
+ "The server asks for an email confirmation before changing the password. Turn off “Secure password change” in Supabase → Authentication, or change it on the website.": "પાસવર્ડ બદલતા પહેલાં સર્વર ઇમેઇલ પુષ્ટિ માંગે છે. Supabase → Authentication માં “Secure password change” બંધ કરો, અથવા વેબસાઇટ પર બદલો.",
+ "Enter your current PIN or password first.": "પહેલાં તમારો હાલનો PIN કે પાસવર્ડ લખો.",
+ "The current PIN or password is wrong.": "હાલનો PIN કે પાસવર્ડ ખોટો છે.",
+ "Current PIN": "હાલનો PIN",
+ "Current password": "હાલનો પાસવર્ડ",
+ "Change password": "પાસવર્ડ બદલો",
+ "Password changed": "પાસવર્ડ બદલાઈ ગયો",
+ "Enter your current password.": "તમારો હાલનો પાસવર્ડ લખો.",
+ "New password (at least 8 characters)": "નવો પાસવર્ડ (ઓછામાં ઓછા 8 અક્ષર)",
+ "Use at least 8 characters for your password.": "પાસવર્ડ માટે ઓછામાં ઓછા 8 અક્ષર વાપરો."
 }
