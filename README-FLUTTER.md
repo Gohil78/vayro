@@ -1,4 +1,4 @@
-# Vayro native Android app (Flutter), phase 1
+# Vayro native Android app (Flutter) (phase 2)
 
 This is the new **native** Android app for Vayro. It replaces the old app (the website inside a
 Capacitor shell). It uses the **same Supabase backend** and the **same end-to-end encryption**
@@ -127,46 +127,74 @@ Until you do this, the public download stays the old app. Nothing changes for us
 
 ---
 
-## 5. What works in phase 1
+## 5. What works
+
+**Phase 1**
 
 - Email + password **sign in** and **create account** (at least 8 characters, privacy consent),
   profile setup (username, name, about, photo), blocked-account screen.
 - **Chat list**: 1:1 and groups, last message (decrypted), time, unread badge, ticks
   (sent / delivered / blue read), pinned and muted icons, Archived row, All / Unread / Groups
-  filters, search, live updates. Hidden and deleted chats are not shown.
+  filters, search, live updates.
 - **Chat screen**: send and receive end-to-end encrypted text, replies, read ticks, typing
   indicator, **online / last seen**, day separators, older messages on scroll.
 - **Photos and files up to 50 MB**: encrypted on the phone, uploaded to the same Supabase
   storage with a progress ring/bar; received files download with progress, decrypt and open.
-  Photos get the same blurred preview as on the website. Files are removed from the server after
-  download, like on the website.
-- **Push notifications, WhatsApp style**: the phone fetches the new message, **decrypts it** and
-  shows "Sender: message" (stacked per chat; group messages show the group name). It falls back
-  to "New message" if it can't decrypt. Muted chats stay silent, hidden chats show only
-  "Vayro: New message", blocked people are skipped. Tapping opens the chat. Delivered ticks
-  are sent when the push arrives.
-- **Files to an offline person**: "Open the app" push (see step 3).
-- Big phone-to-phone files sent from the website show in the app as a card:
-  **"Open on the website to receive"**.
-- Black and off-white themes (System / Dark / Light in Settings).
+  Files are removed from the server after download, like on the website.
+- **Push notifications, WhatsApp style** (decrypted "Sender: message", muted / hidden / blocked
+  rules, tap opens the chat, delivered ticks), and the "Open the app" push for files.
+
+**Phase 2** (same tables and RPCs as the website, so both stay in sync)
+
+- **Liquid-glass tab bar**: a floating, frosted, rounded bar with **Updates, Calls, Chats, You**
+  (unread badges, your photo on "You"). Pure black and off-white themes only (System / Dark / Light).
+  - Updates: "Vayro Official" announcements (`my_announcements`), marked read when opened.
+  - Calls: placeholder that says calls are on the website for now.
+  - You: settings.
+- **Long-press a chat**: Pin / Unpin (max 3), Mute (8 hours / 1 week / Always) / Unmute,
+  Mark as read / unread, Archive / Unarchive, Hide / Unhide, View profile / Group info,
+  Block / Unblock, Clear chat, Delete chat. Saved to `chat_prefs` and `blocks` exactly like
+  `js/prefs.js`, so the website shows the same state (and the other way round).
+- **Hidden chats**: the first "Hide chat" asks for a **PIN (4–8 digits) or password (6+)**.
+  To open them: **pull the chat list down, then press and hold the "Chats" title within 8 seconds**
+  (same as the website). The lock is the website's format (PBKDF2-SHA256, 210 000 rounds, random
+  salt) stored in `profile_private.hidden_lock`, so one PIN works on the app and the website.
+  Change it in You → Hidden chats. 5 wrong tries → 30 s wait. Hidden chats lock again when the
+  app goes to the background (an open hidden chat closes).
+- **Languages**: English (default), **ગુજરાતી** and **हिन्दी** in You → Language. Uses the
+  website's dictionary (`js/i18n-dict.js` → `app_flutter/assets/i18n/gu.json`, `hi.json`) plus
+  the few app-only strings in `app_gu.json` / `app_hi.json`. A test fails if a string is missing.
+- **Profile page** (tap the chat header or "View profile"): photo (tap for full size), name,
+  @username, last seen, About, **shared media** grid (photos, videos, docs, audio — tap to open),
+  safety number, Mute, Clear chat, Block / Unblock, Report. **Group info** shows the members.
+  **Edit profile** and **Blocked contacts** (with Unblock) are in the You tab.
+- **Live typing preview** in 1:1 chats: the other person's text appears as a faded bubble while
+  they type (encrypted draft, same as the website), and the app **sends its own drafts** too.
+- **Message actions** (long-press a message): quick reactions 👍 ❤️ 😂 😮 😢 🙏 and a full emoji
+  picker, Reply, Copy, **Edit** (own text, 2 minutes), **Forward** (to several chats; media is
+  re-encrypted), **Star / Unstar** (starred list in You → Starred messages; stars stay on the
+  phone, like the website), **Info** (sent / delivered / read times), **Delete for me** (on this
+  phone) and **Delete for everyone**. Reactions show under the bubble; tap them to see who reacted.
+- **New group** (New chat → New group): name + people you already chat with (`create_group`).
+- **Voice notes**: tap the mic, record (timer + live waveform), send or delete. Sent as AAC
+  (`audio/mp4`), which the website plays. Voice notes from the website (webm/opus or mp4) play
+  **inside the chat** with a waveform, seek and duration.
 
 ---
 
-## 6. Not done yet (phase 2)
+## 6. Not done yet
 
+- **Big files over 50 MB (phone-to-phone, WebRTC)**: not ported. It needs `flutter_webrtc`, the
+  website's signalling over the `inbox:<uid>` broadcast (`ft` events: req / offer / answer /
+  ready / pause / resume / cancel), the DataChannel protocol in `js/p2p.js` (256 KB chunks,
+  start/ack/done/end, resume from the bytes on disk), writing to Downloads and an Android
+  foreground service for background transfers. Big files sent from the website still show as
+  "Open on the website to receive".
 - **Voice and video calls** (an incoming call shows a notification that says to answer on the website).
-- **Big files over 50 MB (phone-to-phone, WebRTC)**: the app can't send or receive them yet.
-  Receiving on the website only works if the website is the account's active device (one device at a time).
-- **Hidden chats** PIN / unlock screen (hidden chats are simply not listed in the app).
-- Changing chat settings in the app: pin, mute, archive, hide, mark unread, clear, delete, block,
-  report (the app follows what you set on the website).
-- Creating groups (make them on the website; they appear in the app).
-- Edit, delete for everyone, forward, star, reactions, message info, search in a chat.
-- Recording voice notes and playing them inside the chat (received ones open in the phone's player).
-- Live typing preview text (the app shows only "typing…").
-- "Vayro Official" announcements chat, profile pages, safety number screen, shared media.
 - Messages waiting offline are not saved after the app is closed (a failed message has Retry).
-- Email-code login, password reset, download my data, delete account, Gujarati / Hindi.
+- Group admin (rename, add / remove people, leave group), search inside a chat,
+  disappearing messages.
+- Email-code login, password reset, download my data, delete account.
 - iPhone build (needs an Apple developer account, APNs key and `GoogleService-Info.plist`).
 
 ---
@@ -174,14 +202,18 @@ Until you do this, the public download stays the old app. Nothing changes for us
 ## 7. What was checked
 
 - `flutter analyze`: no issues (Flutter 3.50.3).
-- `flutter test`: 7 tests pass. The encryption test runs the website's real `js/crypto.js` in
+- `flutter test`: 16 tests pass. The encryption test runs the website's real `js/crypto.js` in
   Node and checks both directions: a message, a file and a typing draft encrypted by the
   website are decrypted by the app (as the receiver and as the sender's own copy), and the
   website decrypts what the app encrypted. Safety number and key fingerprint match too.
+- Phase 2 tests: a hidden-chats lock made the website's way (WebCrypto PBKDF2 in Node) opens in
+  the app and a wrong PIN fails; a lock made by the app has the website's format; `chat_prefs`
+  rows carry every field like `js/prefs.js`; every translated string exists in Gujarati and
+  Hindi; the voice-note waveform matches `downsample()`; the glass tab bar draws and switches
+  in both themes.
 - `push-file/index.ts` type-checks with Deno. The SQL parses with the Postgres parser.
 
-**Not checked** (no Android SDK, phone or test account in the build sandbox): building the APK
-itself, running on a phone, real sign-in/chats/realtime against your Supabase project, real
-push delivery through Firebase, and running the SQL on the live database. The GitHub Actions
-build is the first real APK build. Please test with two accounts (one on the app, one on the
+**Not checked** (no Android phone or test account in the build sandbox): running on a phone, real sign-in/chats/realtime against your Supabase project, real
+push delivery through Firebase, recording / playing voice notes on a real device, and running
+the SQL on the live database. The APK itself is built by GitHub Actions ("Flutter Android APK"). Please test with two accounts (one on the app, one on the
 website) before publishing.
