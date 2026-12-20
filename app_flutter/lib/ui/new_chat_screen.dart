@@ -5,7 +5,9 @@ import 'package:provider/provider.dart';
 
 import '../data/models.dart';
 import '../data/vayro_app.dart';
-import 'chat_screen.dart';
+import '../i18n/i18n.dart';
+import 'hidden_chats.dart';
+import 'pick_chats_screen.dart';
 import 'theme.dart';
 import 'widgets/common.dart';
 
@@ -64,10 +66,10 @@ class _NewChatScreenState extends State<NewChatScreen> {
       final chat = cid == null ? null : app.chats[cid];
       if (!mounted) return;
       if (chat == null) {
-        toast(context, 'Could not open the chat');
+        toast(context, t('Could not open the chat'));
         return;
       }
-      Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => ChatScreen(chat: chat)));
+      await openChat(context, chat, replace: true);
     } catch (e) {
       if (mounted) toast(context, e.toString());
     } finally {
@@ -80,7 +82,7 @@ class _NewChatScreenState extends State<NewChatScreen> {
     final app = context.read<VayroApp>();
     final vc = context.vc;
     return Scaffold(
-      appBar: AppBar(title: const Text('New chat')),
+      appBar: AppBar(title: Text(t('New chat'))),
       body: Column(children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
@@ -88,17 +90,23 @@ class _NewChatScreenState extends State<NewChatScreen> {
             autofocus: true,
             autocorrect: false,
             onChanged: _changed,
-            decoration: const InputDecoration(hintText: 'Username or exact email', prefixIcon: Icon(Icons.search_rounded)),
+            decoration: InputDecoration(hintText: t('Username or exact email'), prefixIcon: const Icon(Icons.search_rounded)),
           ),
+        ),
+        ListTile(
+          leading: const CircleAvatar(radius: 21, child: Icon(Icons.group_add_outlined)),
+          title: Text(t('New group'), style: const TextStyle(fontWeight: FontWeight.w600)),
+          subtitle: Text(t('With people you already chat with')),
+          onTap: () => Navigator.of(context).pushReplacement(MaterialPageRoute<void>(builder: (_) => const NewGroupScreen())),
         ),
         if (_busy) const LinearProgressIndicator(),
         Expanded(
           child: _q.length < 3
-              ? Padding(padding: const EdgeInsets.all(24), child: Text('Type at least 3 letters of a username, or a full email address.', style: TextStyle(color: vc.muted)))
+              ? Padding(padding: const EdgeInsets.all(24), child: Text(t('Type at least 3 letters of a username, or a full email address.'), style: TextStyle(color: vc.muted)))
               : _error != null
                   ? Padding(padding: const EdgeInsets.all(24), child: Text(_error!, style: TextStyle(color: vc.danger)))
                   : _results.isEmpty
-                      ? Padding(padding: const EdgeInsets.all(24), child: Text('Nobody found. Ask them to join and set a username.', style: TextStyle(color: vc.muted)))
+                      ? Padding(padding: const EdgeInsets.all(24), child: Text(t('Nobody found. Ask them to join and set a username.'), style: TextStyle(color: vc.muted)))
                       : ListView.builder(
                           itemCount: _results.length,
                           itemBuilder: (_, i) {
@@ -112,10 +120,6 @@ class _NewChatScreenState extends State<NewChatScreen> {
                             );
                           },
                         ),
-        ),
-        Padding(
-          padding: const EdgeInsets.all(16),
-          child: Text('New groups can be made on the website for now; they show up here.', style: TextStyle(color: vc.muted, fontSize: 12)),
         ),
       ]),
     );

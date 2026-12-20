@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/models.dart';
+import '../../i18n/i18n.dart';
 import '../theme.dart';
 
 int hueOf(String? id) {
@@ -74,3 +75,55 @@ void toast(BuildContext context, String text) {
     ..hideCurrentSnackBar()
     ..showSnackBar(SnackBar(content: Text(text)));
 }
+
+/// Yes/no dialog (confirmDialog on the web). Resolves true on OK.
+Future<bool> confirm(BuildContext context, {required String title, String? text, required String ok, bool danger = false, String? cancel}) async {
+  final r = await showDialog<bool>(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: Text(title),
+      content: text == null ? null : Text(text),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c, false), child: Text(cancel ?? t('Cancel'))),
+        TextButton(
+          onPressed: () => Navigator.pop(c, true),
+          child: Text(ok, style: danger ? TextStyle(color: c.vc.danger, fontWeight: FontWeight.w600) : null),
+        ),
+      ],
+    ),
+  );
+  return r == true;
+}
+
+/// One row of an action sheet.
+class SheetAction<T> {
+  const SheetAction(this.value, this.icon, this.label, {this.danger = false});
+  final T value;
+  final IconData icon;
+  final String label;
+  final bool danger;
+}
+
+/// Bottom action sheet with an optional header; resolves the picked value.
+Future<T?> actionSheet<T>(BuildContext context, List<SheetAction<T>> items, {String? header, Widget? top}) => showModalBottomSheet<T>(
+      context: context,
+      isScrollControlled: true,
+      builder: (c) => SafeArea(
+        child: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            if (header != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                child: Text(header, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16)),
+              ),
+            ?top,
+            for (final it in items)
+              ListTile(
+                leading: Icon(it.icon, color: it.danger ? c.vc.danger : null),
+                title: Text(it.label, style: it.danger ? TextStyle(color: c.vc.danger) : null),
+                onTap: () => Navigator.pop(c, it.value),
+              ),
+          ]),
+        ),
+      ),
+    );

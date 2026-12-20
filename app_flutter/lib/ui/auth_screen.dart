@@ -4,6 +4,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../config.dart';
 import '../data/vayro_app.dart';
+import '../i18n/i18n.dart';
 import 'theme.dart';
 
 /// Email + password sign in / create account (same rules as the website).
@@ -116,7 +117,7 @@ class _AuthScreenState extends State<AuthScreen> {
                   const SizedBox(height: 16),
                   FilledButton(
                     onPressed: _busy ? null : _submit,
-                    child: _busy ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)) : Text(_signup ? 'Create account' : 'Sign in'),
+                    child: _busy ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)) : Text(_signup ? t('Create account') : t('Sign in')),
                   ),
                   if (_msg != null) ...[
                     const SizedBox(height: 12),

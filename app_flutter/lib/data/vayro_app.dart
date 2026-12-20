@@ -12,6 +12,9 @@ import '../config.dart';
 import '../crypto/e2e.dart' as e2e;
 import '../push/notifier.dart';
 import '../util/format.dart';
+import '../i18n/i18n.dart';
+import 'hidden_lock.dart';
+import 'local_flags.dart';
 import 'media_store.dart';
 import 'message_crypto.dart';
 import 'models.dart';
@@ -53,6 +56,13 @@ class ReceiptChanged extends MsgEvent {
   final Receipt receipt;
 }
 
+/// A reaction was added, changed (`deleted` false) or removed.
+class ReactionChanged extends MsgEvent {
+  const ReactionChanged(this.rec, this.deleted);
+  final Map<String, dynamic> rec;
+  final bool deleted;
+}
+
 const _uuid = Uuid();
 
 class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
@@ -79,6 +89,18 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
   final Set<String> blocked = {};
   bool chatsLoaded = false;
   bool resumed = true;
+
+  /// Hidden chats lock (profile_private.hidden_lock), shared with the website.
+  HiddenLock? hiddenLock;
+
+  /// Hidden chats were unlocked in this session (locks again in background).
+  bool hiddenUnlocked = false;
+
+  /// "Vayro Official" announcements (my_announcements), for the Updates tab.
+  List<Map<String, dynamic>> announcements = [];
+
+  /// Starred / deleted-for-me messages, on this phone only (like the website).
+  LocalFlags? flags;
 
   /// Chat currently on screen (for unread counts and read receipts).
   String? openChatId;
@@ -169,8 +191,11 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> _enterApp() async {
     profiles[uid] = profile!;
+    flags = LocalFlags(uid);
+    await flags!.load();
     await _ensureDeviceKey();
     await _loadPrefs();
+    unawaited(loadAnnouncements());
     _subscribe();
     _startPresence();
     _refreshTimer = Timer.periodic(const Duration(seconds: 60), (_) => _keepSessionFresh());
@@ -194,6 +219,10 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
     profiles.clear();
     prefs.clear();
     blocked.clear();
+    hiddenLock = null;
+    hiddenUnlocked = false;
+    announcements = [];
+    flags = null;
     _members.clear();
     _seenInserts.clear();
     chatsLoaded = false;
@@ -223,6 +252,10 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
     } else if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
       if (!resumed) return;
       resumed = false;
+      if (hiddenUnlocked) {
+        hiddenUnlocked = false;
+        notifyListeners();
+      }
       _track(false);
       _seen();
     }
@@ -306,7 +339,11 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
       }
       final data = await sb.from('profiles').update(patch).eq('id', uid).select().single();
       profile = Profile(data);
-      await _enterApp();
+      if (stage == AppStage.ready) {
+        profiles[uid] = profile!;
+      } else {
+        await _enterApp();
+      }
       return null;
     } on PostgrestException catch (e) {
       return e.code == '23505' ? 'That username is taken — try another.' : e.message;
@@ -365,6 +402,11 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
         ..addEntries(rows.map((r) => MapEntry(r['chat_id'] as String, ChatPref(r))));
     } catch (_) {/* migration not applied yet: no prefs */}
     try {
+      final row = await sb.from('profile_private').select('hidden_lock').maybeSingle();
+      final l = row?['hidden_lock'];
+      hiddenLock = l is Map ? HiddenLock(l.cast<String, dynamic>()) : null;
+    } catch (_) {}
+    try {
       final rows = await sb.from('blocks').select('blocked');
       blocked
         ..clear()
@@ -404,11 +446,11 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
 
   String nameOf(String? id) {
     if (id == null) return 'Someone';
-    if (id == me?.id) return 'You';
-    return profiles[id]?.name ?? 'Someone';
+    if (id == me?.id) return t('You');
+    return profiles[id]?.name ?? t('Someone');
   }
 
-  String chatName(ChatSummary c) => c.isGroup ? (c.title?.isNotEmpty == true ? c.title! : 'Group') : nameOf(c.peerId);
+  String chatName(ChatSummary c) => c.isGroup ? (c.title?.isNotEmpty == true ? c.title! : t('Group')) : nameOf(c.peerId);
 
   String? avatarUrl(Profile? p) => p?.avatarPath == null ? null : sb.storage.from('avatars').getPublicUrl(p!.avatarPath!);
 
@@ -530,11 +572,11 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
   String lastPreview(ChatSummary c) {
     final l = c.last;
     if (l == null) return '';
-    if (l['deleted_at'] != null) return l['sender_id'] == uid ? 'You deleted this message' : 'This message was deleted';
-    if (c.lastErr != null) return '🔒 Encrypted message';
+    if (l['deleted_at'] != null) return l['sender_id'] == uid ? t('You deleted this message') : t('This message was deleted');
+    if (c.lastErr != null) return '🔒 ${t('Encrypted message')}';
     final p = c.lastPayload ?? const {};
-    final t = (p['t'] as String?) ?? '';
-    final body = t.isNotEmpty ? t : mediaLabel(l['kind'] as String?, p['m'] as Map?);
+    final tx = (p['t'] as String?) ?? '';
+    final body = tx.isNotEmpty ? tx : mediaLabel(l['kind'] as String?, p['m'] as Map?);
     if (c.isGroup && l['sender_id'] != uid) return '${nameOf(l['sender_id'] as String?).split(' ').first}: $body';
     return body;
   }
@@ -571,6 +613,15 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
         .onPostgresChanges(event: PostgresChangeEvent.update, schema: 'public', table: 'messages', callback: (p) => _onUpdate(p.newRecord))
         .onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: 'receipts', callback: (p) => _onReceipt(p.newRecord))
         .onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: 'chat_members', filter: eqMe, callback: (_) => loadChats())
+        .onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: 'reactions',
+            callback: (p) {
+              final del = p.eventType == PostgresChangeEvent.delete;
+              _events.add(ReactionChanged(del ? p.oldRecord : p.newRecord, del));
+            })
+        .onPostgresChanges(event: PostgresChangeEvent.insert, schema: 'public', table: 'broadcasts', callback: (_) => loadAnnouncements())
         .onPostgresChanges(
             event: PostgresChangeEvent.all,
             schema: 'public',
@@ -892,5 +943,236 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
     final t = (m.payload?['t'] as String?) ?? '';
     final s = t.isNotEmpty ? t : mediaLabel(m.kind, m.media);
     return s.length > 80 ? s.substring(0, 80) : s;
+  }
+
+  // ------------------------------------------------------------ chat actions (port of chatActions & co in js/app.js)
+  /// Save per-chat settings: the whole chat_prefs row is upserted, like Prefs.set() on the website.
+  Future<String?> setPref(String chatId, Map<String, dynamic> patch) async {
+    final next = ChatPref({...prefOf(chatId).raw, ...patch});
+    prefs[chatId] = next;
+    notifyListeners();
+    unawaited(_saveNotifyPrefs());
+    try {
+      await sb.from('chat_prefs').upsert(next.toRow(uid, chatId));
+      return null;
+    } catch (e) {
+      return e is PostgrestException ? e.message : e.toString();
+    }
+  }
+
+  int get pinnedCount => prefs.values.where((p) => p.pinnedAt != null).length;
+
+  /// Returns a message for the user when the pin limit (3) is reached.
+  Future<String?> togglePin(String chatId) async {
+    final pinned = prefOf(chatId).pinnedAt != null;
+    if (!pinned && pinnedCount >= 3) return t('You can only pin up to 3 chats');
+    await setPref(chatId, {'pinned_at': pinned ? null : DateTime.now().toUtc().toIso8601String()});
+    return null;
+  }
+
+  static const muteForever = '9999-12-31T00:00:00Z';
+
+  Future<void> muteChat(String chatId, Duration? d) => setPref(chatId, {
+        'muted_until': d == null ? muteForever : DateTime.now().add(d).toUtc().toIso8601String(),
+      });
+
+  Future<void> unmuteChat(String chatId) => setPref(chatId, {'muted_until': null});
+
+  Future<void> toggleUnread(String chatId) async {
+    final c = chats[chatId];
+    if ((c?.unread ?? 0) > 0 || prefOf(chatId).markedUnread) {
+      c?.unread = 0;
+      await setPref(chatId, {'marked_unread': false});
+      unawaited(_rpcQuiet('mark_read', {'p_chat': chatId}));
+    } else {
+      await setPref(chatId, {'marked_unread': true});
+    }
+  }
+
+  Future<void> setArchived(String chatId, bool on) => setPref(chatId, {'archived': on});
+
+  Future<void> clearChat(String chatId) => setPref(chatId, {'cleared_at': DateTime.now().toUtc().toIso8601String()});
+
+  Future<void> deleteChat(String chatId) {
+    final now = DateTime.now().toUtc().toIso8601String();
+    return setPref(chatId, {'deleted_at': now, 'cleared_at': now, 'pinned_at': null, 'archived': false, 'marked_unread': false});
+  }
+
+  Future<void> hideChat(String chatId, bool on) => setPref(chatId, on ? {'hidden': true, 'pinned_at': null} : {'hidden': false});
+
+  bool isBlocked(String? id) => id != null && blocked.contains(id);
+
+  Future<String?> setBlocked(String other, bool on) async {
+    if (on) {
+      blocked.add(other);
+    } else {
+      blocked.remove(other);
+    }
+    notifyListeners();
+    unawaited(_saveNotifyPrefs());
+    try {
+      final tb = sb.from('blocks');
+      if (on) {
+        await tb.upsert({'blocker': uid, 'blocked': other});
+      } else {
+        await tb.delete().eq('blocker', uid).eq('blocked', other);
+      }
+      return null;
+    } catch (e) {
+      return e is PostgrestException ? e.message : e.toString();
+    }
+  }
+
+  Future<String?> report(String other, String? chatId, String reason) async {
+    try {
+      await sb.from('reports').insert({'reporter': uid, 'reported': other, 'chat_id': chatId, 'reason': reason.length > 1000 ? reason.substring(0, 1000) : reason});
+      return null;
+    } catch (e) {
+      return e is PostgrestException ? e.message : e.toString();
+    }
+  }
+
+  /// Hidden chats (newest first).
+  List<ChatSummary> hiddenChats() =>
+      chats.values.where((c) => prefOf(c.id).hidden).toList()..sort((a, b) => (b.lastMessageAt ?? DateTime(2000)).compareTo(a.lastMessageAt ?? DateTime(2000)));
+
+  /// A hidden chat needs the PIN before it opens.
+  bool needsUnlock(String chatId) => prefOf(chatId).hidden && hiddenLock != null && !hiddenUnlocked;
+
+  Future<void> setHiddenLock(String secret, String kind) async {
+    final lock = await HiddenLock.create(secret, kind);
+    hiddenLock = lock;
+    hiddenUnlocked = true;
+    notifyListeners();
+    try {
+      await sb.from('profile_private').upsert({'user_id': uid, 'hidden_lock': lock.raw, 'updated_at': DateTime.now().toUtc().toIso8601String()});
+    } catch (e) {
+      debugPrint('hidden lock save: $e');
+    }
+  }
+
+  int _badTries = 0;
+  DateTime _lockWait = DateTime(2000);
+
+  /// null when unlocked, else the message to show.
+  Future<String?> unlockHidden(String secret) async {
+    if (DateTime.now().isBefore(_lockWait)) return t('Too many tries. Wait a moment.');
+    final l = hiddenLock;
+    if (l == null || await l.check(secret)) {
+      hiddenUnlocked = true;
+      _badTries = 0;
+      notifyListeners();
+      return null;
+    }
+    if (++_badTries >= 5) {
+      _lockWait = DateTime.now().add(const Duration(seconds: 30));
+      _badTries = 0;
+    }
+    return t('Wrong PIN or password');
+  }
+
+  // ------------------------------------------------------------ groups
+  Future<String> createGroup(String title, List<String> memberIds) async {
+    final cid = await sb.rpc('create_group', params: {'p_title': title, 'p_members': memberIds});
+    await loadChats();
+    return cid as String;
+  }
+
+  /// People I have a 1:1 chat with (who can be added to a group).
+  List<String> contacts() => [
+        for (final c in chats.values)
+          if (!c.isGroup && c.peerId != null) c.peerId!,
+      ];
+
+  // ------------------------------------------------------------ message actions (edit / unsend / forward)
+  /// Re-encrypts the new text for the same message id (port of App.edit).
+  /// The server only allows it within 2 minutes. Returns the saved row.
+  Future<Map<String, dynamic>> editMessage(String chatId, ChatMessage m, String text) async {
+    final ms = await members(chatId, fresh: true);
+    final payload = {...?m.payload, 't': text};
+    final c = crypto!;
+    final enc = await e2e.encryptMessage(chatId: chatId, msgId: m.id, payload: payload, senderPriv: c.keyPair.privateKey, senderKid: c.kid, recipients: recipientsFor(ms));
+    final data = await sb.from('messages').update({'ciphertext': enc.ciphertext, 'iv': enc.iv, 'keys': enc.keys}).eq('id', m.id).select().maybeSingle();
+    if (data == null) throw Exception(t('The 2-minute edit window has passed'));
+    c.remember(data, payload);
+    return data;
+  }
+
+  /// Delete for everyone (sets deleted_at; the server clears the content).
+  Future<void> unsend(ChatMessage m) async {
+    await sb.from('messages').update({'deleted_at': DateTime.now().toUtc().toIso8601String()}).eq('id', m.id).select().single();
+    final path = m.row['media_path'] as String?;
+    if (path != null) unawaited(_purge([{'message_id': m.id, 'media_path': path}]));
+  }
+
+  /// Forward to other chats (port of App.forward): media is downloaded,
+  /// decrypted and encrypted again with a fresh key for each chat.
+  Future<int> forward(ChatMessage m, List<String> chatIds) async {
+    final p = m.payload ?? const {};
+    if (m.isP2p) throw Exception(t('Big files sent directly can’t be forwarded'));
+    Uint8List? blob;
+    if (m.media != null) {
+      try {
+        final path = await fetchMedia(m, (_) {});
+        blob = await MediaStore.readFile(path);
+      } catch (_) {
+        throw Exception(t('This media is no longer available to forward'));
+      }
+    }
+    final media = m.media == null ? null : (Map<String, dynamic>.from(m.media!)..remove('k')..remove('iv'));
+    var n = 0;
+    for (final cid in chatIds) {
+      final payload = <String, dynamic>{'t': (p['t'] as String?) ?? '', 'fw': true, 'm': ?media};
+      final msg = newLocalMessage(cid, m.kind, payload, size: blob?.length);
+      await send(cid, msg, blob: blob, changed: () {});
+      if (!msg.failed) n++;
+    }
+    return n;
+  }
+
+  // ------------------------------------------------------------ shared media (profile page)
+  Future<List<ChatMessage>> sharedMedia(String chatId) async {
+    var q = sb.from('messages').select().eq('chat_id', chatId).inFilter('kind', ['image', 'video', 'doc', 'audio']).isFilter('deleted_at', null);
+    final cleared = prefOf(chatId).clearedAt;
+    if (cleared != null) q = q.gt('created_at', cleared.toUtc().toIso8601String());
+    final rows = await q.order('created_at', ascending: false).limit(60);
+    final out = <ChatMessage>[];
+    for (final r in rows) {
+      final d = await crypto!.decrypt(r);
+      if (d.payload?['m'] is Map) out.add(ChatMessage(r, payload: d.payload));
+    }
+    return out;
+  }
+
+  // ------------------------------------------------------------ announcements (Updates tab)
+  Future<void> loadAnnouncements() async {
+    try {
+      final r = await sb.rpc('my_announcements', params: {'p_limit': 50});
+      announcements = (r as List).cast<Map<String, dynamic>>();
+      notifyListeners();
+    } catch (e) {
+      debugPrint('announcements: $e');
+    }
+  }
+
+  int get announcementsUnread => announcements.where((a) => a['is_read'] != true).length;
+
+  Future<void> markAnnouncementsRead() async {
+    if (announcementsUnread == 0) return;
+    announcements = [for (final a in announcements) {...a, 'is_read': true}];
+    notifyListeners();
+    await _rpcQuiet('mark_announcements_read');
+  }
+
+  /// Reactions for a set of messages (user id → emoji per message).
+  Future<List<Map<String, dynamic>>> reactionsFor(List<String> ids) => ids.isEmpty ? Future.value([]) : _inChunks('reactions', 'message_id', ids);
+
+  Future<void> react(String chatId, String msgId, String? emoji) async {
+    final tb = sb.from('reactions');
+    if (emoji == null) {
+      await tb.delete().eq('message_id', msgId).eq('user_id', uid);
+    } else {
+      await tb.upsert({'message_id': msgId, 'user_id': uid, 'chat_id': chatId, 'emoji': emoji});
+    }
   }
 }

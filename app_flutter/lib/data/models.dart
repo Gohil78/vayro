@@ -86,6 +86,16 @@ class ChatPref {
   DateTime? get pinnedAt => parseTs(raw['pinned_at']);
   DateTime? get clearedAt => parseTs(raw['cleared_at']);
   DateTime? get deletedAt => parseTs(raw['deleted_at']);
+
+  static const fields = ['pinned_at', 'muted_until', 'archived', 'hidden', 'marked_unread', 'cleared_at', 'deleted_at'];
+
+  /// Full chat_prefs row, like Prefs.push() on the website.
+  Map<String, dynamic> toRow(String uid, String chatId) => {
+        'user_id': uid,
+        'chat_id': chatId,
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+        for (final f in fields) f: raw[f] ?? (f == 'archived' || f == 'hidden' || f == 'marked_unread' ? false : null),
+      };
 }
 
 /// A message in an open chat.
@@ -100,6 +110,9 @@ class ChatMessage {
   double? progress; // upload/download 0..1
   String? localPath; // decrypted media on this device
   final Map<String, Receipt> receipts = {};
+
+  /// user id → emoji (reactions table).
+  final Map<String, String> reactions = {};
 
   /// Kept so a failed send can be retried without re-encrypting.
   Future<void> Function()? retry;

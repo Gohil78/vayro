@@ -8,10 +8,16 @@ import '../config.dart';
 import '../data/chat_controller.dart';
 import '../data/models.dart';
 import '../data/vayro_app.dart';
+import '../i18n/i18n.dart';
 import '../util/format.dart';
+import 'chat_actions.dart';
+import 'pick_chats_screen.dart';
+import 'profile_screen.dart';
 import 'theme.dart';
 import 'widgets/common.dart';
+import 'widgets/emoji_data.dart';
 import 'widgets/message_bubble.dart';
+import 'widgets/voice.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({super.key, required this.chat});
@@ -20,24 +26,46 @@ class ChatScreen extends StatefulWidget {
   State<ChatScreen> createState() => _ChatScreenState();
 }
 
+enum _M { reply, copy, edit, forward, star, info, delMe, delAll, retry }
+
 class _ChatScreenState extends State<ChatScreen> {
   late final ChatController _c;
+  late final VayroApp _app;
   final _input = TextEditingController();
   final _scroll = ScrollController();
   final _focus = FocusNode();
+  bool _recording = false;
+  bool _closing = false;
 
   @override
   void initState() {
     super.initState();
-    _c = ChatController(context.read<VayroApp>(), widget.chat)..open();
+    _app = context.read<VayroApp>();
+    _c = ChatController(_app, widget.chat)..open();
     _scroll.addListener(() {
       if (_scroll.position.pixels > _scroll.position.maxScrollExtent - 400) _c.loadOlder();
     });
     _input.addListener(() => setState(() {}));
+    _focus.addListener(() {
+      if (!_focus.hasFocus) _c.clearMyDraft();
+    });
+    _app.addListener(_appChanged);
+  }
+
+  /// A hidden chat closes when hidden chats lock again (app went to background).
+  void _appChanged() {
+    if (_closing || !mounted) return;
+    if (_app.needsUnlock(widget.chat.id)) {
+      _closing = true;
+      Navigator.of(context).maybePop();
+    } else {
+      setState(() {}); // blocked state, names
+    }
   }
 
   @override
   void dispose() {
+    _app.removeListener(_appChanged);
     _c.dispose();
     _input.dispose();
     _scroll.dispose();
@@ -45,27 +73,28 @@ class _ChatScreenState extends State<ChatScreen> {
     super.dispose();
   }
 
-  void _send() {
-    final t = _input.text;
-    if (t.trim().isEmpty) return;
+  Future<void> _send() async {
+    final tx = _input.text;
+    if (_c.editing != null) {
+      _input.clear();
+      final err = await _c.submitEdit(tx);
+      if (err != null && mounted) toast(context, err);
+      return;
+    }
+    if (tx.trim().isEmpty) return;
     _input.clear();
     HapticFeedback.lightImpact();
-    _c.sendText(t);
+    _c.sendText(tx);
     if (_scroll.hasClients) _scroll.animateTo(0, duration: const Duration(milliseconds: 200), curve: Curves.easeOut);
   }
 
   Future<void> _attach() async {
-    final choice = await showModalBottomSheet<String>(
-      context: context,
-      builder: (c) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          ListTile(leading: const Icon(Icons.photo_library_outlined), title: const Text('Photos'), onTap: () => Navigator.pop(c, 'photos')),
-          ListTile(leading: const Icon(Icons.photo_camera_outlined), title: const Text('Camera'), onTap: () => Navigator.pop(c, 'camera')),
-          ListTile(leading: const Icon(Icons.videocam_outlined), title: const Text('Video'), onTap: () => Navigator.pop(c, 'video')),
-          ListTile(leading: const Icon(Icons.insert_drive_file_outlined), title: const Text('Document'), onTap: () => Navigator.pop(c, 'doc')),
-        ]),
-      ),
-    );
+    final choice = await actionSheet<String>(context, [
+      SheetAction('photos', Icons.photo_library_outlined, t('Photos')),
+      SheetAction('camera', Icons.photo_camera_outlined, t('Camera')),
+      SheetAction('video', Icons.videocam_outlined, t('Video')),
+      SheetAction('doc', Icons.insert_drive_file_outlined, t('Document')),
+    ]);
     if (choice == null || !mounted) return;
     final caption = _input.text.trim();
     final files = <(String, Future<int?> Function(), Future<Uint8List> Function())>[];
@@ -88,7 +117,7 @@ class _ChatScreenState extends State<ChatScreen> {
           }
       }
     } catch (e) {
-      if (mounted) toast(context, 'Could not open the file: $e');
+      if (mounted) toast(context, '${t('Could not open the file')}: $e');
       return;
     }
     if (files.isEmpty) return;
@@ -108,44 +137,215 @@ class _ChatScreenState extends State<ChatScreen> {
       } on FileTooBig {
         big.add(name);
       } catch (e) {
-        if (mounted) toast(context, 'Could not send $name');
+        if (mounted) toast(context, t('Could not send {name}', {'name': name}));
       }
     }
     if (big.isNotEmpty && mounted) {
       await showDialog<void>(
         context: context,
         builder: (c) => AlertDialog(
-          title: const Text('File too big for the app'),
-          content: Text('${big.join(', ')}\n\nFiles over ${VayroConfig.maxUploadMb} MB go directly phone-to-phone. That isn’t in the app yet — send big files from the Vayro website for now.'),
-          actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('OK'))],
+          title: Text(t('File too big for the app')),
+          content: Text('${big.join(', ')}\n\n${t('Files over {n} MB go directly phone-to-phone. That isn’t in the app yet — send big files from the Vayro website for now.', {'n': VayroConfig.maxUploadMb})}'),
+          actions: [TextButton(onPressed: () => Navigator.pop(c), child: Text(t('OK')))],
         ),
       );
     }
   }
 
+  // ------------------------------------------------------------ message menu
   Future<void> _menu(ChatMessage m) async {
+    HapticFeedback.mediumImpact();
+    final mine = m.senderId == _app.uid;
+    final dead = m.deleted || m.row['deleted_at'] != null || m.err != null;
     final hasText = ((m.payload?['t'] as String?) ?? '').isNotEmpty;
-    final act = await showModalBottomSheet<String>(
+    final star = _c.starred(m);
+    final items = m.failed
+        ? [SheetAction(_M.retry, Icons.refresh_rounded, t('Retry')), SheetAction(_M.delMe, Icons.delete_outline_rounded, t('Delete'), danger: true)]
+        : [
+            if (!dead && !m.pending) SheetAction(_M.reply, Icons.reply_rounded, t('Reply')),
+            if (!dead && hasText) SheetAction(_M.copy, Icons.copy_rounded, t('Copy')),
+            if (_c.canEdit(m)) SheetAction(_M.edit, Icons.edit_outlined, t('Edit')),
+            if (!dead && !m.pending) SheetAction(_M.forward, Icons.shortcut_rounded, t('Forward')),
+            if (!dead) SheetAction(_M.star, star ? Icons.star_rounded : Icons.star_border_rounded, star ? t('Unstar') : t('Star')),
+            if (mine && !m.pending) SheetAction(_M.info, Icons.info_outline_rounded, t('Info')),
+            SheetAction(_M.delMe, Icons.delete_outline_rounded, t('Delete for me')),
+            if (mine && m.row['deleted_at'] == null && !m.pending) SheetAction(_M.delAll, Icons.delete_forever_outlined, t('Delete for everyone'), danger: true),
+          ];
+    String? reaction;
+    final reactBar = !dead && !m.pending && !m.failed
+        ? Builder(
+            builder: (sheetCtx) => Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+              child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+                for (final e in quickReactions)
+                  InkWell(
+                    borderRadius: BorderRadius.circular(24),
+                    onTap: () {
+                      reaction = e;
+                      Navigator.pop(sheetCtx);
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: m.reactions[_app.uid] == e ? Theme.of(sheetCtx).colorScheme.surfaceContainerHighest : null,
+                        shape: BoxShape.circle,
+                      ),
+                      child: Text(e, style: const TextStyle(fontSize: 26)),
+                    ),
+                  ),
+                IconButton(
+                  tooltip: t('More reactions'),
+                  icon: const Icon(Icons.add_reaction_outlined),
+                  onPressed: () {
+                    reaction = '+';
+                    Navigator.pop(sheetCtx);
+                  },
+                ),
+              ]),
+            ),
+          )
+        : null;
+    final act = await actionSheet<_M>(context, items, top: reactBar);
+    if (!mounted) return;
+    if (reaction != null) {
+      var e = reaction!;
+      if (e == '+') {
+        final picked = await _pickEmoji();
+        if (picked == null || !mounted) return;
+        e = picked;
+      }
+      HapticFeedback.selectionClick();
+      final err = await _c.react(m, e);
+      if (err != null && mounted) toast(context, err);
+      return;
+    }
+    switch (act) {
+      case null:
+        return;
+      case _M.reply:
+        _c.replyTo = m;
+        _c.editing = null;
+        setState(() {});
+        _focus.requestFocus();
+      case _M.copy:
+        await Clipboard.setData(ClipboardData(text: m.payload?['t'] as String? ?? ''));
+        if (mounted) toast(context, t('Copied'));
+      case _M.edit:
+        _c.startEdit(m);
+        _input.text = (m.payload?['t'] as String?) ?? '';
+        _input.selection = TextSelection.collapsed(offset: _input.text.length);
+        _focus.requestFocus();
+      case _M.forward:
+        await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ForwardScreen(m: m)));
+      case _M.star:
+        final on = await _c.toggleStar(m);
+        if (mounted) toast(context, on ? t('Starred') : t('Unstarred'));
+      case _M.info:
+        _info(m);
+      case _M.delMe:
+        await _c.deleteForMe(m);
+        if (mounted && !m.failed) toast(context, t('Deleted for you'));
+      case _M.delAll:
+        final ok = await confirm(context, title: t('Delete for everyone?'), text: t('Everyone in this chat will see “This message was deleted”.'), ok: t('Delete'), danger: true);
+        if (!ok) return;
+        final err = await _c.unsend(m);
+        if (err != null && mounted) toast(context, err);
+        HapticFeedback.mediumImpact();
+      case _M.retry:
+        await _c.retry(m);
+    }
+  }
+
+  Future<String?> _pickEmoji() => showModalBottomSheet<String>(
+        context: context,
+        isScrollControlled: true,
+        builder: (c) => DefaultTabController(
+          length: emojiSets.length,
+          child: SizedBox(
+            height: MediaQuery.sizeOf(c).height * .5,
+            child: Column(children: [
+              TabBar(isScrollable: true, tabAlignment: TabAlignment.start, tabs: [for (final k in emojiSets.keys) Tab(text: t(k))]),
+              Expanded(
+                child: TabBarView(children: [
+                  for (final set in emojiSets.values)
+                    GridView.count(
+                      crossAxisCount: 8,
+                      padding: const EdgeInsets.all(8),
+                      children: [
+                        for (final e in set)
+                          InkWell(onTap: () => Navigator.pop(c, e), child: Center(child: Text(e, style: const TextStyle(fontSize: 26)))),
+                      ],
+                    ),
+                ]),
+              ),
+            ]),
+          ),
+        ),
+      );
+
+  void _reactionInfo(ChatMessage m) {
+    showModalBottomSheet<void>(
       context: context,
       builder: (c) => SafeArea(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          if (!m.deleted && m.err == null && !m.pending)
-            ListTile(leading: const Icon(Icons.reply_rounded), title: const Text('Reply'), onTap: () => Navigator.pop(c, 'reply')),
-          if (hasText) ListTile(leading: const Icon(Icons.copy_rounded), title: const Text('Copy'), onTap: () => Navigator.pop(c, 'copy')),
-          if (m.failed) ListTile(leading: const Icon(Icons.refresh_rounded), title: const Text('Retry'), onTap: () => Navigator.pop(c, 'retry')),
+          Text(t('Reactions'), style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16)),
+          for (final e in m.reactions.entries)
+            ListTile(
+              leading: Avatar(name: _app.nameOf(e.key), url: _app.avatarUrl(_app.profiles[e.key]), id: e.key, size: 36),
+              title: Text(e.key == _app.uid ? t('You') : _app.nameOf(e.key)),
+              subtitle: e.key == _app.uid ? Text(t('Tap to remove')) : null,
+              trailing: Text(e.value, style: const TextStyle(fontSize: 24)),
+              onTap: e.key == _app.uid
+                  ? () {
+                      Navigator.pop(c);
+                      _c.react(m, e.value);
+                    }
+                  : null,
+            ),
         ]),
       ),
     );
-    if (!mounted) return;
-    switch (act) {
-      case 'reply':
-        setState(() => _c.replyTo = m);
-        _focus.requestFocus();
-      case 'copy':
-        await Clipboard.setData(ClipboardData(text: m.payload?['t'] as String? ?? ''));
-        if (mounted) toast(context, 'Copied');
-      case 'retry':
-        await _c.retry(m);
+  }
+
+  void _info(ChatMessage m) {
+    String full(Object? v) {
+      final d = parseTs(v);
+      return d == null ? '—' : '${fmtDay(d)}, ${fmtTime(d)}';
+    }
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (c) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            Text(t('Message info'), style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16)),
+            const SizedBox(height: 8),
+            Text(_app.snippet(m), maxLines: 3, overflow: TextOverflow.ellipsis),
+            const SizedBox(height: 8),
+            Text('${t('Sent')}: ${full(m.row['created_at'])}'),
+            if (m.row['edited_at'] != null) Text('${t('Edited')}: ${full(m.row['edited_at'])}'),
+            const Divider(height: 24),
+            if (m.receipts.isEmpty) Text(t('Not delivered yet.'), style: TextStyle(color: context.vc.muted)),
+            for (final r in m.receipts.values) ...[
+              Text(_app.nameOf(r['user_id'] as String?), style: const TextStyle(fontWeight: FontWeight.w600)),
+              Text('✓✓ ${t('Delivered')}: ${full(r['delivered_at'])}', style: TextStyle(color: context.vc.muted)),
+              Text('✓✓ ${t('Read')}: ${full(r['read_at'])}', style: TextStyle(color: context.vc.read)),
+              const SizedBox(height: 8),
+            ],
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _sendVoice(VoiceNote v) async {
+    setState(() => _recording = false);
+    try {
+      await _c.sendVoice(bytes: v.bytes, dur: v.dur, wave: v.wave);
+    } catch (e) {
+      if (mounted) toast(context, e.toString());
     }
   }
 
@@ -157,21 +357,51 @@ class _ChatScreenState extends State<ChatScreen> {
       child: Consumer<ChatController>(builder: (context, c, _) {
         final app = c.app;
         final peer = c.chat.isGroup ? null : app.profiles[c.chat.peerId];
-        final items = _buildItems(c.msgs);
+        final items = _buildItems(c.visible);
+        final hasDraft = c.draft != null && c.draft!.trim().isNotEmpty;
+        final extra = (hasDraft ? 1 : 0);
         return Scaffold(
           appBar: AppBar(
             titleSpacing: 0,
-            title: Row(children: [
-              Avatar(name: c.title, url: app.avatarUrl(peer), id: c.chat.isGroup ? c.chat.id : c.chat.peerId, size: 38, group: c.chat.isGroup),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(c.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
-                  if (c.statusLine().isNotEmpty)
-                    Text(c.statusLine(), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: c.peerOnline || c.typingUsers.isNotEmpty ? null : vc.muted)),
-                ]),
+            title: InkWell(
+              onTap: () => openProfile(context, c.chat, fromChat: true),
+              child: Row(children: [
+                Avatar(name: c.title, url: app.avatarUrl(peer), id: c.chat.isGroup ? c.chat.id : c.chat.peerId, size: 38, group: c.chat.isGroup),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(c.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+                    if (c.statusLine().isNotEmpty)
+                      Text(c.statusLine(), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: c.peerOnline || c.typingUsers.isNotEmpty ? null : vc.muted)),
+                  ]),
+                ),
+              ]),
+            ),
+            actions: [
+              PopupMenuButton<String>(
+                onSelected: (v) async {
+                  switch (v) {
+                    case 'info':
+                      await openProfile(context, c.chat, fromChat: true);
+                    case 'mute':
+                      await muteFlow(context, c.chat.id);
+                    case 'clear':
+                      if (await clearFlow(context, c.chat.id)) {
+                        c.msgs.clear();
+                        c.changed();
+                      }
+                    case 'block':
+                      await blockFlow(context, c.chat.peerId!);
+                  }
+                },
+                itemBuilder: (_) => [
+                  PopupMenuItem(value: 'info', child: Text(c.chat.isGroup ? t('Group info') : t('View profile'))),
+                  PopupMenuItem(value: 'mute', child: Text(app.prefOf(c.chat.id).muted ? t('Unmute') : t('Mute'))),
+                  PopupMenuItem(value: 'clear', child: Text(t('Clear chat'))),
+                  if (!c.chat.isGroup) PopupMenuItem(value: 'block', child: Text(c.peerBlocked ? t('Unblock') : t('Block'))),
+                ],
               ),
-            ]),
+            ],
           ),
           body: SafeArea(
             top: false,
@@ -180,15 +410,17 @@ class _ChatScreenState extends State<ChatScreen> {
                 child: c.loading
                     ? const Center(child: CircularProgressIndicator())
                     : c.loadError != null && c.msgs.isEmpty
-                        ? Center(child: Text(c.loadError!, style: TextStyle(color: vc.muted)))
+                        ? Center(child: Text(t('Could not load messages.'), style: TextStyle(color: vc.muted)))
                         : ListView.builder(
                             controller: _scroll,
                             reverse: true,
                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                            itemCount: items.length + (c.loadingOlder ? 1 : 0),
+                            itemCount: items.length + extra + (c.loadingOlder ? 1 : 0),
                             itemBuilder: (_, i) {
-                              if (i >= items.length) return const Padding(padding: EdgeInsets.all(12), child: Center(child: CircularProgressIndicator(strokeWidth: 2)));
-                              final it = items[items.length - 1 - i];
+                              if (hasDraft && i == 0) return _DraftBubble(text: c.draft!);
+                              final j = i - extra;
+                              if (j >= items.length) return const Padding(padding: EdgeInsets.all(12), child: Center(child: CircularProgressIndicator(strokeWidth: 2)));
+                              final it = items[items.length - 1 - j];
                               if (it is DateTime) return _DaySep(day: it);
                               final (m, start) = it as (ChatMessage, bool);
                               return MessageBubble(
@@ -198,13 +430,22 @@ class _ChatScreenState extends State<ChatScreen> {
                                 groupStart: start,
                                 showSender: c.chat.isGroup && m.senderId != app.uid && start,
                                 memberCount: c.chat.memberCount,
+                                starred: c.starred(m),
                                 onLongPress: () => _menu(m),
+                                onReactions: () => _reactionInfo(m),
                               );
                             },
                           ),
               ),
-              if (c.replyTo != null) _replyBar(c),
-              _composer(c),
+              if (c.peerBlocked)
+                _blockedBar(c)
+              else ...[
+                if (c.editing != null) _editBar(c) else if (c.replyTo != null) _replyBar(c),
+                if (_recording)
+                  VoiceRecorderBar(onDone: _sendVoice, onCancel: () => setState(() => _recording = false))
+                else
+                  _composer(c),
+              ],
             ]),
           ),
         );
@@ -229,32 +470,61 @@ class _ChatScreenState extends State<ChatScreen> {
     return out;
   }
 
+  Widget _blockedBar(ChatController c) => InkWell(
+        onTap: () => blockFlow(context, c.chat.peerId!),
+        child: Container(
+          width: double.infinity,
+          margin: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(color: Theme.of(context).colorScheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(16)),
+          child: Text(t('You blocked this contact. Tap to unblock.'), textAlign: TextAlign.center, style: TextStyle(color: context.vc.muted)),
+        ),
+      );
+
+  Widget _bar({required IconData icon, required String title, required String text, required VoidCallback onClose}) => Container(
+        margin: const EdgeInsets.fromLTRB(8, 0, 8, 4),
+        padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+        decoration: BoxDecoration(color: Theme.of(context).colorScheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(14)),
+        child: Row(children: [
+          Icon(icon, size: 18),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(title, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+              Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: context.vc.muted, fontSize: 13)),
+            ]),
+          ),
+          IconButton(icon: const Icon(Icons.close_rounded), onPressed: onClose),
+        ]),
+      );
+
   Widget _replyBar(ChatController c) {
     final r = c.replyTo!;
-    return Container(
-      margin: const EdgeInsets.fromLTRB(8, 0, 8, 4),
-      padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
-      decoration: BoxDecoration(color: Theme.of(context).colorScheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(14)),
-      child: Row(children: [
-        const Icon(Icons.reply_rounded, size: 18),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(r.senderId == c.app.uid ? 'You' : c.app.nameOf(r.senderId), style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
-            Text(c.app.snippet(r), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: context.vc.muted, fontSize: 13)),
-          ]),
-        ),
-        IconButton(icon: const Icon(Icons.close_rounded), onPressed: () => setState(() => c.replyTo = null)),
-      ]),
+    return _bar(
+      icon: Icons.reply_rounded,
+      title: r.senderId == c.app.uid ? t('You') : c.app.nameOf(r.senderId),
+      text: c.app.snippet(r),
+      onClose: () => setState(() => c.replyTo = null),
     );
   }
 
+  Widget _editBar(ChatController c) => _bar(
+        icon: Icons.edit_outlined,
+        title: t('Edit message'),
+        text: t('You can edit for 2 minutes after sending'),
+        onClose: () {
+          c.cancelEdit();
+          _input.clear();
+        },
+      );
+
   Widget _composer(ChatController c) {
     final has = _input.text.trim().isNotEmpty;
+    final editing = c.editing != null;
     return Padding(
       padding: const EdgeInsets.fromLTRB(6, 4, 6, 8),
       child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-        IconButton(tooltip: 'Attach', icon: const Icon(Icons.add_rounded), onPressed: _attach),
+        if (!editing) IconButton(tooltip: t('Attach'), icon: const Icon(Icons.add_rounded), onPressed: _attach),
         Expanded(
           child: TextField(
             controller: _input,
@@ -262,21 +532,53 @@ class _ChatScreenState extends State<ChatScreen> {
             minLines: 1,
             maxLines: 6,
             textCapitalization: TextCapitalization.sentences,
-            onChanged: (_) => c.userTyped(),
+            onChanged: (v) {
+              c.userTyped();
+              c.draftChanged(v);
+            },
             decoration: InputDecoration(
-              hintText: 'Message',
+              hintText: t('Message'),
               isDense: true,
               border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none),
             ),
           ),
         ),
         const SizedBox(width: 6),
-        IconButton.filled(
-          tooltip: 'Send',
-          onPressed: has ? _send : null,
-          icon: const Icon(Icons.send_rounded),
-        ),
+        if (has || editing)
+          IconButton.filled(tooltip: t('Send'), onPressed: _send, icon: Icon(editing ? Icons.check_rounded : Icons.send_rounded))
+        else
+          IconButton.filled(
+            tooltip: t('Record voice note'),
+            onPressed: () {
+              _focus.unfocus();
+              setState(() => _recording = true);
+            },
+            icon: const Icon(Icons.mic_none_rounded),
+          ),
       ]),
+    );
+  }
+}
+
+/// The other person's live typing preview: a faded bubble (website: .draft-bubble).
+class _DraftBubble extends StatelessWidget {
+  const _DraftBubble({required this.text});
+  final String text;
+  @override
+  Widget build(BuildContext context) {
+    final vc = context.vc;
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Opacity(
+        opacity: .6,
+        child: Container(
+          margin: const EdgeInsets.only(top: 6),
+          constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .8),
+          padding: const EdgeInsets.fromLTRB(10, 7, 10, 7),
+          decoration: BoxDecoration(color: vc.them, borderRadius: BorderRadius.circular(18), border: Border.all(color: vc.stroke)),
+          child: Text(text, style: TextStyle(color: vc.themText, fontSize: 16, fontStyle: FontStyle.italic, height: 1.3)),
+        ),
+      ),
     );
   }
 }

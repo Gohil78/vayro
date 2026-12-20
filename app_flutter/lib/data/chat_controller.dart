@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../config.dart';
+import '../crypto/e2e.dart' as e2e;
+import '../i18n/i18n.dart';
 import '../util/format.dart';
 import 'media_prep.dart';
 import 'models.dart';
@@ -38,6 +40,22 @@ class ChatController extends ChangeNotifier {
 
   ChatMessage? replyTo;
 
+  /// Message being edited (own text, within 2 minutes).
+  ChatMessage? editing;
+
+  /// Live typing preview from the other person (1:1 only), decrypted.
+  String? draft;
+  Timer? _draftTimer;
+  Timer? _draftSend;
+  String _lastDraft = '';
+  String? _draftPeerKid;
+
+  static const editWindow = Duration(minutes: 2);
+
+  /// Messages to show (without those deleted for me on this phone).
+  List<ChatMessage> get visible => msgs.where((m) => !(app.flags?.hiddenForMe(m.id) ?? false)).toList();
+
+  bool get peerBlocked => !chat.isGroup && app.isBlocked(chat.peerId);
   String get title => app.chatName(chat);
 
   Future<void> open() async {
@@ -53,8 +71,17 @@ class ChatController extends ChangeNotifier {
     _alive = false;
     if (app.openChatId == chat.id) app.openChatId = null;
     _sub?.cancel();
-    for (final t in _typing.values) {
-      t.cancel();
+    for (final tm in _typing.values) {
+      tm.cancel();
+    }
+    _draftTimer?.cancel();
+    _draftSend?.cancel();
+    final pk = _draftPeerKid;
+    if (_lastDraft.isNotEmpty && pk != null) {
+      // Leaving the chat: remove my draft bubble on the other side now.
+      _chatCh?.sendBroadcastMessage(event: 'draft', payload: {
+        'payload': {'uid': app.uid, 'kid': app.kid, 'to': pk, 'clear': true},
+      }).then((_) {}, onError: (_) {});
     }
     if (_chatCh != null) app.sb.removeChannel(_chatCh!);
     if (_presCh != null) app.sb.removeChannel(_presCh!);
@@ -79,6 +106,11 @@ class ChatController extends ChangeNotifier {
     for (final r in rcs) {
       byId[r['message_id']]?.receipts[r['user_id'] as String] = r;
     }
+    try {
+      for (final r in await app.reactionsFor(byId.keys.toList())) {
+        byId[r['message_id']]?.reactions[r['user_id'] as String] = r['emoji'] as String;
+      }
+    } catch (_) {}
     return out;
   }
 
@@ -119,6 +151,9 @@ class ChatController extends ChangeNotifier {
         } else {
           have.row = {...have.row, ...m.row};
           have.receipts.addAll(m.receipts);
+          have.reactions
+            ..clear()
+            ..addAll(m.reactions);
           if (m.payload != null) have.payload = m.payload;
           have.deleted = m.deleted;
         }
@@ -161,6 +196,7 @@ class ChatController extends ChangeNotifier {
           msgs.add(m);
           if (row['sender_id'] != app.uid) {
             _typing.remove(row['sender_id'])?.cancel();
+            _hideDraft();
             unawaited(app.markRead(chat.id));
           }
         }
@@ -174,6 +210,16 @@ class ChatController extends ChangeNotifier {
         m.payload = d.payload ?? m.payload;
         m.err = d.payload != null ? null : d.err;
         m.deleted = d.deleted;
+        if (m.deleted) m.reactions.clear();
+        changed();
+      case ReactionChanged(:final rec, :final deleted):
+        final m = _byId[rec['message_id']];
+        if (m == null || rec['user_id'] == null) return;
+        if (deleted) {
+          m.reactions.remove(rec['user_id']);
+        } else {
+          m.reactions[rec['user_id'] as String] = rec['emoji'] as String;
+        }
         changed();
       case Resync():
         await _catchUp();
@@ -194,7 +240,7 @@ class ChatController extends ChangeNotifier {
       })
       ..onBroadcast(event: 'draft', callback: (msg) {
         final p = (msg['payload'] as Map?) ?? msg;
-        if (p['clear'] != true) _onTyping(p['uid'] as String?);
+        _onDraft(p).catchError((_) {});
       })
       ..subscribe();
     if (!chat.isGroup && chat.peerId != null) {
@@ -216,6 +262,74 @@ class ChatController extends ChangeNotifier {
     changed();
   }
 
+  // ------------------------------------------------------------ live typing preview (port of pushDraft / onDraft)
+  Future<void> _onDraft(Map p) async {
+    final from = p['uid'] as String?;
+    if (from == null || from == app.uid || chat.isGroup || from != chat.peerId || peerBlocked) return;
+    if (p['to'] != null && p['to'] != app.kid) return; // encrypted for another device of mine
+    if (p['clear'] == true) {
+      _hideDraft();
+      return;
+    }
+    final kid = p['kid'] as String?;
+    if (kid == null) return;
+    final c = app.crypto!;
+    await c.prefetchKeys([kid]);
+    final pub = c.pubs[kid]?.pub;
+    if (pub == null) return;
+    final key = e2e.draftKey(c.keyPair.privateKey, pub, chat.id, '${c.kid}|$kid|${chat.id}');
+    final text = await e2e.openText(key, p['iv'] as String, p['c'] as String);
+    _onTyping(from);
+    draft = text;
+    _draftTimer?.cancel();
+    _draftTimer = Timer(const Duration(seconds: 6), _hideDraft);
+    changed();
+  }
+
+  void _hideDraft() {
+    _draftTimer?.cancel();
+    if (draft == null) return;
+    draft = null;
+    changed();
+  }
+
+  /// Called on every change of the message box: sends the encrypted draft
+  /// 150 ms after the last change (1:1 chats only, like the website).
+  void draftChanged(String text) {
+    if (chat.isGroup || peerBlocked) return;
+    _draftSend?.cancel();
+    _draftSend = Timer(const Duration(milliseconds: 150), () => _sendDraftNow(editing != null ? '' : text));
+  }
+
+  Future<void> _sendDraftNow(String text) async {
+    final v = text.length > 2000 ? text.substring(0, 2000) : text;
+    if (v == _lastDraft) return;
+    _lastDraft = v;
+    try {
+      final ms = await app.members(chat.id);
+      final peer = ms.where((m) => m.uid != app.uid).firstOrNull;
+      final key = peer?.key;
+      if (key == null) return;
+      _draftPeerKid = key.kid;
+      final c = app.crypto!;
+      final base = {'uid': app.uid, 'kid': c.kid, 'to': key.kid};
+      final Map<String, dynamic> payload;
+      if (v.trim().isEmpty) {
+        payload = {...base, 'clear': true};
+      } else {
+        final dk = e2e.draftKey(c.keyPair.privateKey, key.pub, chat.id, '${c.kid}|${key.kid}|${chat.id}');
+        payload = {...base, ...await e2e.sealText(dk, v)};
+      }
+      await _chatCh?.sendBroadcastMessage(event: 'draft', payload: {'payload': payload});
+    } catch (_) {}
+  }
+
+  /// Message sent or box left: remove my draft bubble on the other side.
+  void clearMyDraft() {
+    _draftSend?.cancel();
+    if (_lastDraft.isNotEmpty) _sendDraftNow('');
+  }
+
   /// Throttled "typing…" signal (every 2.5 s at most, like the web).
   void userTyped() {
     final now = DateTime.now();
@@ -231,10 +345,10 @@ class ChatController extends ChangeNotifier {
   String statusLine() {
     final typers = typingUsers;
     if (typers.isNotEmpty) {
-      return chat.isGroup ? '${typers.map((u) => app.nameOf(u).split(' ').first).join(', ')} typing…' : 'typing…';
+      return chat.isGroup ? '${typers.map((u) => app.nameOf(u).split(' ').first).join(', ')} ${t('typing…')}' : t('typing…');
     }
-    if (chat.isGroup) return '${chat.memberCount} members';
-    if (peerOnline) return 'online';
+    if (chat.isGroup) return t('{n} members', {'n': chat.memberCount});
+    if (peerOnline) return t('online');
     return fmtLastSeen(lastSeen);
   }
 
@@ -245,6 +359,113 @@ class ChatController extends ChangeNotifier {
     return {'s': r.senderId == app.uid ? 'You' : app.nameOf(r.senderId), 't': app.snippet(r)};
   }
 
+  // ------------------------------------------------------------ message actions
+  bool canEdit(ChatMessage m) =>
+      m.senderId == app.uid && !m.deleted && m.err == null && m.kind == 'text' && !m.pending && !m.failed && DateTime.now().difference(m.createdAt) < editWindow;
+
+  void startEdit(ChatMessage m) {
+    replyTo = null;
+    editing = m;
+    clearMyDraft();
+    changed();
+  }
+
+  void cancelEdit() {
+    editing = null;
+    changed();
+  }
+
+  /// Saves the edit; returns an error text for the user, or null.
+  Future<String?> submitEdit(String text) async {
+    final m = editing;
+    if (m == null) return null;
+    final v = text.trim();
+    if (v.isEmpty) return t('Message cannot be empty');
+    editing = null;
+    changed();
+    if (DateTime.now().difference(m.createdAt) >= editWindow) return t('The 2-minute edit window has passed');
+    if (v == m.payload?['t']) return null;
+    try {
+      final row = await app.editMessage(chat.id, m, v);
+      m.row = {...m.row, ...row};
+      m.payload = {...?m.payload, 't': v};
+      changed();
+      return null;
+    } catch (e) {
+      final s = e.toString();
+      return s.contains('2 minutes') || s.contains('window') || s.contains('edit window') ? t('The 2-minute edit window has passed') : t('Edit failed');
+    }
+  }
+
+  Future<String?> unsend(ChatMessage m) async {
+    try {
+      await app.unsend(m);
+      m.row = {...m.row, 'deleted_at': DateTime.now().toUtc().toIso8601String(), 'ciphertext': ''};
+      m.deleted = true;
+      m.reactions.clear();
+      changed();
+      return null;
+    } catch (e) {
+      return t('Could not delete: {e}', {'e': e is PostgrestException ? e.message : e.toString()});
+    }
+  }
+
+  Future<void> deleteForMe(ChatMessage m) async {
+    if (m.failed) {
+      msgs.remove(m);
+      _byId.remove(m.id);
+    } else {
+      await app.flags?.set(m.id, chat.id, hidden: true, at: m.row['created_at'] as String?);
+    }
+    changed();
+  }
+
+  bool starred(ChatMessage m) => app.flags?.starred(m.id) ?? false;
+
+  Future<bool> toggleStar(ChatMessage m) async {
+    final on = !starred(m);
+    await app.flags?.set(m.id, chat.id, star: on, snippet: app.snippet(m), at: m.row['created_at'] as String?, sender: m.senderId);
+    changed();
+    return on;
+  }
+
+  /// Tap the same emoji again to remove it (like the website).
+  Future<String?> react(ChatMessage m, String emoji) async {
+    final me = app.uid;
+    final same = m.reactions[me] == emoji;
+    final before = m.reactions[me];
+    if (same) {
+      m.reactions.remove(me);
+    } else {
+      m.reactions[me] = emoji;
+    }
+    changed();
+    try {
+      await app.react(chat.id, m.id, same ? null : emoji);
+      return null;
+    } catch (_) {
+      if (before == null) {
+        m.reactions.remove(me);
+      } else {
+        m.reactions[me] = before;
+      }
+      changed();
+      return t('Could not save reaction');
+    }
+  }
+
+  /// Voice note recorded on this phone (AAC in .m4a, plays on the website too).
+  Future<void> sendVoice({required Uint8List bytes, required double dur, required List<int> wave, String mime = 'audio/mp4'}) async {
+    if (bytes.length > VayroConfig.maxUploadBytes) throw const FileTooBig();
+    final m = app.newLocalMessage(chat.id, 'voice', {
+      't': '',
+      'm': {'name': 'voice-note', 'mime': mime, 'dur': dur, 'wave': wave},
+    }, size: bytes.length);
+    m.progress = 0;
+    _addLocal(m);
+    await app.send(chat.id, m, blob: bytes, changed: changed);
+  }
+
   Future<void> sendText(String text) async {
     final t = text.trim();
     if (t.isEmpty) return;
@@ -252,6 +473,7 @@ class ChatController extends ChangeNotifier {
     final payload = <String, dynamic>{'t': t, 'rq': ?rq};
     final m = app.newLocalMessage(chat.id, 'text', payload, replyTo: replyTo?.id);
     replyTo = null;
+    clearMyDraft();
     _addLocal(m);
     await app.send(chat.id, m, changed: changed);
   }
@@ -287,5 +509,5 @@ class ChatController extends ChangeNotifier {
 class FileTooBig implements Exception {
   const FileTooBig();
   @override
-  String toString() => 'Files over ${VayroConfig.maxUploadMb} MB can’t be sent from the app yet. Use the Vayro website for big files.';
+  String toString() => t('Files over {n} MB can’t be sent from the app yet. Use the Vayro website for big files.', {'n': VayroConfig.maxUploadMb});
 }

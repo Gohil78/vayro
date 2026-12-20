@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:intl/date_symbol_data_local.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -9,6 +10,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'config.dart';
 import 'data/secure_store.dart';
 import 'data/vayro_app.dart';
+import 'i18n/i18n.dart';
 import 'push/notifier.dart';
 import 'push/push_background.dart';
 import 'ui/auth_screen.dart';
@@ -45,11 +47,16 @@ Future<void> main() async {
       if (m.data['type'] == 'call') unawaited(handlePushData(m.data));
     });
   }
+  try {
+    await initializeDateFormatting();
+  } catch (_) {}
+  await I18n.init();
   final theme = ValueNotifier<ThemeMode>(_themeFrom(await SecureStore.read('vayro.theme')));
   runApp(MultiProvider(
     providers: [
       ChangeNotifierProvider.value(value: app),
       ChangeNotifierProvider.value(value: theme),
+      ChangeNotifierProvider.value(value: I18n.lang),
     ],
     child: const VayroRoot(),
   ));
@@ -68,7 +75,10 @@ class VayroRoot extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final mode = context.watch<ValueNotifier<ThemeMode>>().value;
+    // A new language redraws every screen (the website reloads the page).
+    final lang = context.watch<ValueNotifier<String>>().value;
     return MaterialApp(
+      key: ValueKey(lang),
       title: VayroConfig.appName,
       debugShowCheckedModeBanner: false,
       theme: vayroLight,
@@ -110,7 +120,7 @@ class _Splash extends StatelessWidget {
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             const Icon(Icons.lock_rounded, size: 42),
             const SizedBox(height: 16),
-            Text('Unlocking your chats…', style: TextStyle(color: context.vc.muted)),
+            Text(t('Unlocking your chats…'), style: TextStyle(color: context.vc.muted)),
           ]),
         ),
       );
@@ -125,11 +135,11 @@ class _ErrorScreen extends StatelessWidget {
           child: Padding(
             padding: const EdgeInsets.all(24),
             child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-              Text('Could not connect', style: Theme.of(context).textTheme.headlineSmall),
+              Text(t('Could not connect'), style: Theme.of(context).textTheme.headlineSmall),
               const SizedBox(height: 8),
               Text(message, textAlign: TextAlign.center, style: TextStyle(color: context.vc.muted)),
               const SizedBox(height: 24),
-              FilledButton(onPressed: () => context.read<VayroApp>().start(), child: const Text('Retry')),
+              FilledButton(onPressed: () => context.read<VayroApp>().start(), child: Text(t('Retry'))),
             ]),
           ),
         ),
@@ -147,13 +157,13 @@ class _Blocked extends StatelessWidget {
             child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
               Icon(Icons.lock_rounded, size: 48, color: context.vc.danger),
               const SizedBox(height: 16),
-              Text('This account is blocked', style: Theme.of(context).textTheme.headlineSmall),
+              Text(t('This account is blocked'), style: Theme.of(context).textTheme.headlineSmall),
               const SizedBox(height: 8),
-              Text('Your Vayro account has been blocked by the Vayro team, so you can’t send or receive messages right now.',
+              Text(t('Your {app} account has been blocked by the {app} team, so you can’t send or receive messages right now.', {'app': 'Vayro'}),
                   textAlign: TextAlign.center, style: TextStyle(color: context.vc.muted)),
-              if (reason != null && reason!.isNotEmpty) ...[const SizedBox(height: 12), Text('Reason: $reason', textAlign: TextAlign.center)],
+              if (reason != null && reason!.isNotEmpty) ...[const SizedBox(height: 12), Text('${t('Reason:')} $reason', textAlign: TextAlign.center)],
               const SizedBox(height: 24),
-              FilledButton(onPressed: () => context.read<VayroApp>().signOut(), child: const Text('Sign out')),
+              FilledButton(onPressed: () => context.read<VayroApp>().signOut(), child: Text(t('Sign out'))),
             ]),
           ),
         ),

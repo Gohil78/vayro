@@ -43,6 +43,8 @@ class MediaStore {
     return f.path;
   }
 
+  static Future<Uint8List> readFile(String path) => File(path).readAsBytes();
+
   static Future<void> clearAll() async {
     final r = await _root();
     if (await r.exists()) await r.delete(recursive: true);

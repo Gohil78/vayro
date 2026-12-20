@@ -1,5 +1,9 @@
 import 'package:intl/intl.dart';
 
+import '../i18n/i18n.dart';
+
+String? get _loc => I18n.dateLocale;
+
 /// Same rules as fmtSize() in js/util.js.
 String fmtSize(num? n) {
   if (n == null) return '';
@@ -23,52 +27,52 @@ int _daysAgo(DateTime d) {
   return a.difference(b).inDays;
 }
 
-String fmtTime(DateTime d) => DateFormat.jm().format(d);
+String fmtTime(DateTime d) => DateFormat.jm(_loc).format(d);
 
 /// Chat list time: today → time, yesterday, this week → weekday, else date.
 String fmtListTime(DateTime? d) {
   if (d == null) return '';
   final diff = _daysAgo(d);
   if (diff == 0) return fmtTime(d);
-  if (diff == 1) return 'Yesterday';
-  if (diff < 7) return DateFormat.EEEE().format(d);
-  return DateFormat.yMd().format(d);
+  if (diff == 1) return t('Yesterday');
+  if (diff < 7) return DateFormat.E(_loc).format(d);
+  return DateFormat.MMMd(_loc).format(d);
 }
 
 String fmtDay(DateTime d) {
   final diff = _daysAgo(d);
-  if (diff == 0) return 'Today';
-  if (diff == 1) return 'Yesterday';
-  if (diff < 7) return DateFormat.EEEE().format(d);
-  return DateFormat.yMMMd().format(d);
+  if (diff == 0) return t('Today');
+  if (diff == 1) return t('Yesterday');
+  if (diff < 7) return DateFormat.EEEE(_loc).format(d);
+  return d.year == DateTime.now().year ? DateFormat.MMMd(_loc).format(d) : DateFormat.yMMMd(_loc).format(d);
 }
 
 /// Same wording as fmtLastSeen() in js/util.js.
 String fmtLastSeen(DateTime? d) {
   if (d == null) return '';
   final ms = DateTime.now().difference(d).inMilliseconds;
-  if (ms < 60000) return 'last seen just now';
-  if (ms < 3600000) return 'last seen ${ms ~/ 60000} min ago';
+  if (ms < 60000) return t('last seen just now');
+  if (ms < 3600000) return t('last seen {n} min ago', {'n': ms ~/ 60000});
   final diff = _daysAgo(d);
-  if (diff == 0) return 'last seen today at ${fmtTime(d)}';
-  if (diff == 1) return 'last seen yesterday at ${fmtTime(d)}';
-  return 'last seen ${fmtDay(d)} at ${fmtTime(d)}';
+  if (diff == 0) return t('last seen today at {time}', {'time': fmtTime(d)});
+  if (diff == 1) return t('last seen yesterday at {time}', {'time': fmtTime(d)});
+  return t('last seen {day} at {time}', {'day': fmtDay(d), 'time': fmtTime(d)});
 }
 
 /// Label for a message without text, like mediaLabel() on the web.
 String mediaLabel(String? kind, [Map? m]) {
   switch (kind) {
     case 'image':
-      return '📷 Photo';
+      return '📷 ${t('Photo')}';
     case 'video':
-      return '🎥 Video';
+      return '🎥 ${t('Video')}';
     case 'voice':
-      return '🎤 Voice message';
+      return '🎤 ${t('Voice message')}';
     case 'audio':
-      return '🎵 Audio';
+      return '🎵 ${t('Audio')}';
     case 'doc':
-      return '📄 ${m?['name'] ?? 'File'}';
+      return '📄 ${m?['name'] ?? t('Document')}';
     default:
-      return 'Message';
+      return t('Message');
   }
 }

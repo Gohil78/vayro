@@ -7,12 +7,16 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../config.dart';
 import '../data/vayro_app.dart';
+import '../i18n/i18n.dart';
 import 'theme.dart';
 import 'widgets/common.dart';
 
 /// Username, name, about, optional photo and consent (renderProfileSetup on the web).
 class ProfileSetupScreen extends StatefulWidget {
-  const ProfileSetupScreen({super.key});
+  const ProfileSetupScreen({super.key, this.editing = false});
+
+  /// Opened from Settings → Edit profile (the app is already running).
+  final bool editing;
   @override
   State<ProfileSetupScreen> createState() => _ProfileSetupScreenState();
 }
@@ -56,7 +60,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
   Future<void> _save() async {
     final app = context.read<VayroApp>();
     if (app.profile?.raw['consent_at'] == null && !_agree) {
-      setState(() => _msg = 'Please tick “I agree” to continue.');
+      setState(() => _msg = t('Please tick “I agree” to continue.'));
       return;
     }
     setState(() {
@@ -65,6 +69,11 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
     });
     final err = await app.saveProfile(username: _user.text, name: _name.text, about: _about.text, avatarJpeg: _avatar);
     if (!mounted) return;
+    if (err == null && widget.editing) {
+      toast(context, t('Profile saved'));
+      Navigator.of(context).pop();
+      return;
+    }
     setState(() {
       _busy = false;
       _msg = err;
@@ -77,10 +86,13 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
     final vc = context.vc;
     final needConsent = app.profile?.raw['consent_at'] == null;
     return Scaffold(
-      appBar: AppBar(title: const Text('Set up your profile'), actions: [TextButton(onPressed: app.signOut, child: const Text('Sign out'))]),
+      appBar: AppBar(
+        title: Text(widget.editing ? t('Edit profile') : t('Set up your profile')),
+        actions: [if (!widget.editing) TextButton(onPressed: app.signOut, child: Text(t('Sign out')))],
+      ),
       body: SafeArea(
         child: ListView(padding: const EdgeInsets.all(24), children: [
-          Text('People can find you by your username or email.', style: TextStyle(color: vc.muted)),
+          Text(t('People can find you by your username or email.'), style: TextStyle(color: vc.muted)),
           const SizedBox(height: 20),
           Center(
             child: GestureDetector(
@@ -90,29 +102,29 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                     ? ClipOval(child: Image.memory(_avatar!, width: 96, height: 96, fit: BoxFit.cover))
                     : Avatar(name: _name.text.isEmpty ? _user.text : _name.text, url: app.avatarUrl(app.profile), id: app.me?.id, size: 96),
                 const SizedBox(height: 6),
-                Text('Add photo (optional)', style: TextStyle(color: vc.muted, fontSize: 12)),
+                Text(t('Add photo (optional)'), style: TextStyle(color: vc.muted, fontSize: 12)),
               ]),
             ),
           ),
           const SizedBox(height: 20),
-          TextField(controller: _user, autocorrect: false, decoration: const InputDecoration(labelText: 'Username', prefixText: '@')),
+          TextField(controller: _user, autocorrect: false, decoration: InputDecoration(labelText: t('Username'), prefixText: '@')),
           const SizedBox(height: 12),
-          TextField(controller: _name, maxLength: 40, decoration: const InputDecoration(labelText: 'Name')),
-          TextField(controller: _about, maxLength: 140, decoration: const InputDecoration(labelText: 'About')),
+          TextField(controller: _name, maxLength: 40, decoration: InputDecoration(labelText: t('Name'))),
+          TextField(controller: _about, maxLength: 140, decoration: InputDecoration(labelText: t('About'))),
           if (needConsent)
             CheckboxListTile(
               value: _agree,
               onChanged: (v) => setState(() => _agree = v ?? false),
               contentPadding: EdgeInsets.zero,
               controlAffinity: ListTileControlAffinity.leading,
-              title: const Text('I agree to the privacy notice'),
+              title: Text(t('I agree to the privacy notice')),
               subtitle: GestureDetector(
                 onTap: () => launchUrl(Uri.parse(VayroConfig.privacyUrl), mode: LaunchMode.externalApplication),
-                child: Text('Read the privacy policy', style: TextStyle(decoration: TextDecoration.underline, color: vc.muted)),
+                child: Text(t('Read the privacy policy'), style: TextStyle(decoration: TextDecoration.underline, color: vc.muted)),
               ),
             ),
           const SizedBox(height: 16),
-          FilledButton(onPressed: _busy ? null : _save, child: _busy ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)) : const Text('Continue')),
+          FilledButton(onPressed: _busy ? null : _save, child: _busy ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)) : Text(widget.editing ? t('Save') : t('Continue'))),
           if (_msg != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(_msg!, style: TextStyle(color: vc.danger))),
         ]),
       ),

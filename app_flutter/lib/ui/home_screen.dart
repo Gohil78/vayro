@@ -1,19 +1,21 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
-import '../config.dart';
 import '../data/models.dart';
 import '../data/vayro_app.dart';
+import '../i18n/i18n.dart';
 import '../util/format.dart';
-import 'chat_screen.dart';
+import 'chat_actions.dart';
+import 'hidden_chats.dart';
 import 'new_chat_screen.dart';
 import 'settings_screen.dart';
 import 'theme.dart';
 import 'widgets/common.dart';
+import 'widgets/glass_nav.dart';
 
-enum _Filter { all, unread, groups }
-
-/// WhatsApp-style chat list.
+/// Main screen: Updates, Calls, Chats, You with the floating glass tab bar
+/// (the website's mobile tab bar).
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
   @override
@@ -21,10 +23,9 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  _Filter _filter = _Filter.all;
-  bool _archived = false;
-  String _q = '';
+  int _tab = 2; // Chats
   late final VayroApp _app;
+  final _chatsKey = GlobalKey<_ChatsTabState>();
 
   @override
   void initState() {
@@ -51,16 +52,105 @@ class _HomeScreenState extends State<HomeScreen> {
     final c = _app.chats[chatId];
     if (c == null) return;
     Navigator.of(context).popUntil((r) => r.isFirst);
-    _open(c);
+    setState(() => _tab = 2);
+    await openChat(context, c);
   }
 
-  void _open(ChatSummary c) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChatScreen(chat: c)));
+  void _select(int i) {
+    if (i == _tab && i == 2) _chatsKey.currentState?.scrollTop();
+    setState(() => _tab = i);
+    if (i == 0) _app.markAnnouncementsRead();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final app = context.watch<VayroApp>();
+    final unreadChats = app.visibleChats().where((c) => !app.prefOf(c.id).muted && (c.unread > 0 || app.prefOf(c.id).markedUnread)).length;
+    final p = app.profile;
+    return PopScope(
+      canPop: _tab == 2,
+      onPopInvokedWithResult: (did, _) {
+        if (!did && _tab != 2) setState(() => _tab = 2);
+      },
+      child: Scaffold(
+        extendBody: true,
+        body: IndexedStack(index: _tab, children: [
+          const _UpdatesTab(),
+          const _CallsTab(),
+          _ChatsTab(key: _chatsKey),
+          const _YouTab(),
+        ]),
+        bottomNavigationBar: GlassNavBar(index: _tab, onTap: _select, tabs: [
+          GlassTab(icon: Icons.donut_large_rounded, activeIcon: Icons.donut_large_rounded, label: t('Updates'), badge: app.announcementsUnread),
+          GlassTab(icon: Icons.call_outlined, activeIcon: Icons.call_rounded, label: t('Calls')),
+          GlassTab(icon: Icons.chat_bubble_outline_rounded, activeIcon: Icons.chat_bubble_rounded, label: t('Chats'), badge: unreadChats),
+          GlassTab(
+            icon: Icons.person_outline_rounded,
+            activeIcon: Icons.person_rounded,
+            label: t('You'),
+            leading: Container(
+              padding: const EdgeInsets.all(1.5),
+              decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: _tab == 3 ? Theme.of(context).colorScheme.onSurface : Colors.transparent, width: 1.5)),
+              child: Avatar(name: p?.name ?? '', url: app.avatarUrl(p), id: p?.id, size: 24),
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
+/// Space so the last row is not under the floating tab bar.
+double _navSpace(BuildContext context) => GlassNavBar.height + 24 + MediaQuery.paddingOf(context).bottom;
+
+// ---------------------------------------------------------------- Chats
+enum _Filter { all, unread, groups }
+
+class _ChatsTab extends StatefulWidget {
+  const _ChatsTab({super.key});
+  @override
+  State<_ChatsTab> createState() => _ChatsTabState();
+}
+
+class _ChatsTabState extends State<_ChatsTab> {
+  _Filter _filter = _Filter.all;
+  bool archived = false;
+  String _q = '';
+  final _scroll = ScrollController();
+
+  /// Pulled down at the top: long-press on the title opens hidden chats for 8 s.
+  DateTime _hiddenArmed = DateTime(2000);
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void scrollTop() {
+    if (_scroll.hasClients) _scroll.animateTo(0, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+  }
+
+  void leaveArchive() => setState(() => archived = false);
+
+  Future<void> _refresh(VayroApp app) async {
+    _hiddenArmed = DateTime.now().add(const Duration(seconds: 8));
+    await app.loadChats();
+  }
+
+  void _titleLongPress() {
+    if (DateTime.now().isBefore(_hiddenArmed)) {
+      _hiddenArmed = DateTime(2000);
+      HapticFeedback.heavyImpact();
+      showHiddenChats(context);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final app = context.watch<VayroApp>();
     final vc = context.vc;
-    var list = app.visibleChats(archived: _archived);
+    var list = app.visibleChats(archived: archived);
     if (_q.isNotEmpty) {
       final q = _q.toLowerCase();
       list = list
@@ -73,23 +163,26 @@ class _HomeScreenState extends State<HomeScreen> {
     if (_filter == _Filter.unread) list = list.where((c) => c.unread > 0 || app.prefOf(c.id).markedUnread).toList();
     if (_filter == _Filter.groups) list = list.where((c) => c.isGroup).toList();
 
-    return Scaffold(
+    return PopScope(
+      canPop: !archived,
+      onPopInvokedWithResult: (did, _) {
+        if (!did && archived) leaveArchive();
+      },
+      child: Scaffold(
       appBar: AppBar(
-        leading: _archived ? BackButton(onPressed: () => setState(() => _archived = false)) : null,
-        title: Text(_archived ? 'Archived' : VayroConfig.appName, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 28)),
+        leading: archived ? BackButton(onPressed: leaveArchive) : null,
+        title: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onLongPress: archived ? null : _titleLongPress,
+          child: Text(archived ? t('Archived') : t('Chats'), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 28)),
+        ),
         actions: [
-          IconButton(tooltip: 'New chat', icon: const Icon(Icons.add_comment_outlined), onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const NewChatScreen()))),
-          IconButton(tooltip: 'Settings', icon: const Icon(Icons.more_vert_rounded), onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SettingsScreen()))),
+          IconButton(tooltip: t('New chat'), icon: const Icon(Icons.add_comment_outlined), onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const NewChatScreen()))),
         ],
       ),
-      floatingActionButton: FloatingActionButton(
-        tooltip: 'New chat',
-        onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const NewChatScreen())),
-        child: const Icon(Icons.add_rounded),
-      ),
       body: RefreshIndicator(
-        onRefresh: app.loadChats,
-        child: CustomScrollView(slivers: [
+        onRefresh: () => _refresh(app),
+        child: CustomScrollView(controller: _scroll, physics: const AlwaysScrollableScrollPhysics(), slivers: [
           if (app.activeElsewhere) SliverToBoxAdapter(child: _activeElsewhere(context, app)),
           if (app.newDeviceNotice) SliverToBoxAdapter(child: _newDevice(context, app)),
           SliverToBoxAdapter(
@@ -97,7 +190,7 @@ class _HomeScreenState extends State<HomeScreen> {
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
               child: TextField(
                 onChanged: (v) => setState(() => _q = v.trim()),
-                decoration: const InputDecoration(hintText: 'Search', prefixIcon: Icon(Icons.search_rounded), isDense: true),
+                decoration: InputDecoration(hintText: t('Search'), prefixIcon: const Icon(Icons.search_rounded), isDense: true),
               ),
             ),
           ),
@@ -109,7 +202,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 4),
                     child: ChoiceChip(
-                      label: Text(switch (f) { _Filter.all => 'All', _Filter.unread => 'Unread', _Filter.groups => 'Groups' }),
+                      label: Text(switch (f) { _Filter.all => t('All'), _Filter.unread => t('Unread'), _Filter.groups => t('Groups') }),
                       selected: _filter == f,
                       showCheckmark: false,
                       onSelected: (_) => setState(() => _filter = f),
@@ -118,13 +211,13 @@ class _HomeScreenState extends State<HomeScreen> {
               ]),
             ),
           ),
-          if (!_archived && _q.isEmpty && _filter == _Filter.all && app.archivedCount > 0)
+          if (!archived && _q.isEmpty && _filter == _Filter.all && app.archivedCount > 0)
             SliverToBoxAdapter(
               child: ListTile(
                 leading: const SizedBox(width: 48, child: Icon(Icons.archive_outlined)),
-                title: const Text('Archived'),
+                title: Text(t('Archived')),
                 trailing: Text('${app.archivedCount}', style: TextStyle(color: vc.muted)),
-                onTap: () => setState(() => _archived = true),
+                onTap: () => setState(() => archived = true),
               ),
             ),
           if (!app.chatsLoaded)
@@ -136,30 +229,34 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
                   Icon(Icons.forum_outlined, size: 48, color: vc.muted),
                   const SizedBox(height: 8),
-                  Text(_q.isNotEmpty || _filter != _Filter.all || _archived ? 'No chats match.' : 'No chats yet', style: TextStyle(color: vc.muted)),
+                  Text(_q.isNotEmpty || _filter != _Filter.all || archived ? t('No chats match.') : t('No chats yet'), style: TextStyle(color: vc.muted)),
                 ]),
               ),
             )
           else
-            SliverList.builder(itemCount: list.length, itemBuilder: (_, i) => _ChatTile(chat: list[i], onTap: () => _open(list[i]))),
-          const SliverToBoxAdapter(child: SizedBox(height: 96)),
+            SliverList.builder(
+              itemCount: list.length,
+              itemBuilder: (_, i) => ChatTile(chat: list[i], onTap: () => openChat(context, list[i]), onLongPress: () => showChatActions(context, list[i])),
+            ),
+          SliverToBoxAdapter(child: SizedBox(height: _navSpace(context))),
         ]),
       ),
+    ),
     );
   }
 
   Widget _activeElsewhere(BuildContext context, VayroApp app) => _Banner(
         icon: Icons.devices_other_rounded,
-        title: 'Your account is active on another device',
-        text: 'Vayro works on one device at a time. New messages are being encrypted for your other device, so this one can’t read them.',
-        action: TextButton(onPressed: app.useThisDevice, child: const Text('Use this device')),
+        title: t('Your account is active on another device'),
+        text: t('{app} works on one device at a time. New messages are being encrypted for your other device, so this one can’t read them.', {'app': 'Vayro'}),
+        action: TextButton(onPressed: app.useThisDevice, child: Text(t('Use this device'))),
       );
 
   Widget _newDevice(BuildContext context, VayroApp app) => _Banner(
         icon: Icons.lock_reset_rounded,
-        title: 'New device, new keys',
-        text: 'Messages sent before now were locked to your old device (or the old app), so they can’t be read here. New messages work normally.',
-        action: TextButton(onPressed: app.dismissNewDeviceNotice, child: const Text('Got it')),
+        title: t('New device, new keys'),
+        text: t('Messages sent before now were locked to your old device (or the old app), so they can’t be read here. New messages work normally.'),
+        action: TextButton(onPressed: app.dismissNewDeviceNotice, child: Text(t('Got it'))),
       );
 }
 
@@ -184,10 +281,12 @@ class _Banner extends StatelessWidget {
       );
 }
 
-class _ChatTile extends StatelessWidget {
-  const _ChatTile({required this.chat, required this.onTap});
+class ChatTile extends StatelessWidget {
+  const ChatTile({super.key, required this.chat, required this.onTap, this.onLongPress, this.trailing});
   final ChatSummary chat;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
+  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
@@ -200,6 +299,7 @@ class _ChatTile extends StatelessWidget {
     final peer = chat.isGroup ? null : app.profiles[chat.peerId];
     return ListTile(
       onTap: onTap,
+      onLongPress: onLongPress,
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
       leading: Avatar(name: name, url: app.avatarUrl(peer), id: chat.isGroup ? chat.id : chat.peerId, group: chat.isGroup),
       title: Row(children: [
@@ -209,6 +309,7 @@ class _ChatTile extends StatelessWidget {
       subtitle: Row(children: [
         if (tick != Tick.none) Padding(padding: const EdgeInsets.only(right: 3), child: Ticks(tick)),
         Expanded(child: Text(app.lastPreview(chat), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: vc.muted))),
+        if (!chat.isGroup && app.isBlocked(chat.peerId)) Padding(padding: const EdgeInsets.only(left: 4), child: Icon(Icons.block_rounded, size: 16, color: vc.muted)),
         if (pref.muted) Padding(padding: const EdgeInsets.only(left: 4), child: Icon(Icons.volume_off_rounded, size: 16, color: vc.muted)),
         if (pref.pinnedAt != null) Padding(padding: const EdgeInsets.only(left: 4), child: Icon(Icons.push_pin_rounded, size: 16, color: vc.muted)),
         if (unread)
@@ -219,7 +320,102 @@ class _ChatTile extends StatelessWidget {
             decoration: BoxDecoration(color: pref.muted ? vc.muted : vc.badge, borderRadius: BorderRadius.circular(12)),
             child: Text(chat.unread > 0 ? '${chat.unread}' : '', textAlign: TextAlign.center, style: TextStyle(color: vc.badgeInk, fontSize: 12, fontWeight: FontWeight.w700)),
           ),
+        ?trailing,
       ]),
     );
   }
+}
+
+// ---------------------------------------------------------------- Updates
+class _UpdatesTab extends StatelessWidget {
+  const _UpdatesTab();
+
+  @override
+  Widget build(BuildContext context) {
+    final app = context.watch<VayroApp>();
+    final vc = context.vc;
+    final list = app.announcements;
+    return Scaffold(
+      appBar: AppBar(title: Text(t('Updates'), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 28))),
+      body: RefreshIndicator(
+        onRefresh: app.loadAnnouncements,
+        child: ListView(physics: const AlwaysScrollableScrollPhysics(), padding: EdgeInsets.only(bottom: _navSpace(context)), children: [
+          Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 8), child: Text(t('Announcements'), style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16))),
+          if (list.isEmpty) Padding(padding: const EdgeInsets.all(24), child: Center(child: Text(t('No updates yet.'), style: TextStyle(color: vc.muted)))),
+          for (final a in list)
+            Container(
+              margin: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.surfaceContainerHigh,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: a['is_read'] == true ? vc.stroke : Theme.of(context).colorScheme.onSurface.withValues(alpha: .4)),
+              ),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(color: Theme.of(context).colorScheme.onSurface, shape: BoxShape.circle),
+                  child: Text('V', style: TextStyle(color: Theme.of(context).colorScheme.surface, fontWeight: FontWeight.w800, fontSize: 20)),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Row(children: [
+                      Expanded(
+                        child: Row(children: [
+                          Text(t('Vayro Official'), style: const TextStyle(fontWeight: FontWeight.w600)),
+                          const SizedBox(width: 4),
+                          Icon(Icons.verified_rounded, size: 14, color: vc.read),
+                        ]),
+                      ),
+                      Text(fmtListTime(parseTs(a['created_at'])), style: TextStyle(color: vc.muted, fontSize: 12)),
+                    ]),
+                    const SizedBox(height: 4),
+                    Text('${a['title'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 2),
+                    Text('${a['body'] ?? ''}', style: TextStyle(color: vc.muted)),
+                  ]),
+                ),
+              ]),
+            ),
+        ]),
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------- Calls
+class _CallsTab extends StatelessWidget {
+  const _CallsTab();
+  @override
+  Widget build(BuildContext context) {
+    final vc = context.vc;
+    return Scaffold(
+      appBar: AppBar(title: Text(t('Calls'), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 28))),
+      body: Center(
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(32, 0, 32, _navSpace(context)),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Icon(Icons.call_outlined, size: 48, color: vc.muted),
+            const SizedBox(height: 12),
+            Text(t('No calls yet. Start one from a chat.'), textAlign: TextAlign.center, style: TextStyle(color: vc.muted)),
+            const SizedBox(height: 6),
+            Text(t('Voice and video calls work on the Vayro website for now.'), textAlign: TextAlign.center, style: TextStyle(color: vc.muted, fontSize: 12)),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------- You
+class _YouTab extends StatelessWidget {
+  const _YouTab();
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: Text(t('You'), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 28))),
+        body: SettingsBody(bottomPadding: _navSpace(context)),
+      );
 }

@@ -12,9 +12,11 @@ import '../../config.dart';
 import '../../data/media_store.dart';
 import '../../data/models.dart';
 import '../../data/vayro_app.dart';
+import '../../i18n/i18n.dart';
 import '../../util/format.dart';
 import '../theme.dart';
 import 'common.dart';
+import 'voice.dart';
 
 class MessageBubble extends StatelessWidget {
   const MessageBubble({
@@ -25,6 +27,8 @@ class MessageBubble extends StatelessWidget {
     required this.showSender,
     required this.memberCount,
     required this.onLongPress,
+    this.starred = false,
+    this.onReactions,
   });
 
   final ChatMessage m;
@@ -33,6 +37,8 @@ class MessageBubble extends StatelessWidget {
   final bool showSender;
   final int memberCount;
   final VoidCallback onLongPress;
+  final bool starred;
+  final VoidCallback? onReactions;
 
   Tick get _tick {
     if (m.failed) return Tick.failed;
@@ -61,15 +67,15 @@ class MessageBubble extends StatelessWidget {
     }
 
     if (m.deleted || m.row['deleted_at'] != null) {
-      children.add(_italic(Icons.block_rounded, mine ? 'You deleted this message' : 'This message was deleted', muted));
+      children.add(_italic(Icons.block_rounded, mine ? t('You deleted this message') : t('This message was deleted'), muted));
     } else if (m.err != null) {
       children.add(_italic(
         Icons.lock_rounded,
-        m.err == 'otherdevice' || m.err == 'nokey' ? 'Sent before this device was set up — it can’t be decrypted here.' : 'This message could not be decrypted.',
+        m.err == 'otherdevice' || m.err == 'nokey' ? t('Sent before this device was set up — it can’t be decrypted here.') : t('This message could not be decrypted.'),
         muted,
       ));
     } else {
-      if (p['fw'] == true) children.add(_italic(Icons.shortcut_rounded, 'Forwarded', muted, size: 12));
+      if (p['fw'] == true) children.add(_italic(Icons.shortcut_rounded, t('Forwarded'), muted, size: 12));
       final rq = p['rq'];
       if (rq is Map) {
         children.add(Container(
@@ -82,7 +88,9 @@ class MessageBubble extends StatelessWidget {
           ]),
         ));
       }
-      if (m.media != null) children.add(_MediaView(m: m, fg: fg, muted: muted));
+      if (m.media != null) {
+        children.add(m.kind == 'voice' && !m.isP2p ? VoicePlayer(m: m, fg: fg, muted: muted) : _MediaView(m: m, fg: fg, muted: muted));
+      }
       if (text.isNotEmpty) {
         final t = text.trim();
         final jumbo = t.runes.isNotEmpty && t.runes.length <= 3 && t.runes.every((r) => r >= 0x2190 && r != 0x3000);
@@ -96,13 +104,14 @@ class MessageBubble extends StatelessWidget {
     children.add(Align(
       alignment: Alignment.centerRight,
       child: Row(mainAxisSize: MainAxisSize.min, children: [
-        if (m.row['edited_at'] != null && !m.deleted) Text('edited  ', style: TextStyle(fontSize: 11, color: muted)),
+        if (starred && !m.deleted) Padding(padding: const EdgeInsets.only(right: 3), child: Icon(Icons.star_rounded, size: 12, color: muted)),
+        if (m.row['edited_at'] != null && !m.deleted) Text('${t('edited')}  ', style: TextStyle(fontSize: 11, color: muted)),
         Text(fmtTime(m.createdAt), style: TextStyle(fontSize: 11, color: muted)),
         if (mine && m.row['deleted_at'] == null) ...[const SizedBox(width: 3), Ticks(_tick, color: muted, size: 15)],
       ]),
     ));
     if (m.failed) {
-      children.add(Text((m.row['_error'] as String?) ?? 'Not sent. Tap and hold to retry.', style: TextStyle(fontSize: 12, color: vc.danger)));
+      children.add(Text((m.row['_error'] as String?) ?? t('Not sent. Tap and hold to retry.'), style: TextStyle(fontSize: 12, color: vc.danger)));
     }
 
     final r = const Radius.circular(18);
@@ -111,7 +120,7 @@ class MessageBubble extends StatelessWidget {
       padding: EdgeInsets.only(top: groupStart ? 6 : 1.5),
       child: Align(
         alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
-        child: GestureDetector(
+        child: _withReactions(context, GestureDetector(
           onLongPress: onLongPress,
           onTap: m.failed ? () => m.retry?.call() : null,
           child: ConstrainedBox(
@@ -131,9 +140,36 @@ class MessageBubble extends StatelessWidget {
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: children),
             ),
           ),
-        ),
+        )),
       ),
     );
+  }
+
+  Widget _withReactions(BuildContext context, Widget bubble) {
+    if (m.reactions.isEmpty || m.deleted) return bubble;
+    final counts = <String, int>{};
+    for (final e in m.reactions.values) {
+      counts[e] = (counts[e] ?? 0) + 1;
+    }
+    final vc = context.vc;
+    final total = m.reactions.length;
+    final chip = GestureDetector(
+      onTap: onReactions,
+      child: Container(
+        margin: EdgeInsets.only(left: mine ? 0 : 10, right: mine ? 10 : 0),
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: Theme.of(context).scaffoldBackgroundColor, width: 2),
+        ),
+        child: Text('${counts.keys.take(3).join()}${total > 1 ? ' $total' : ''}', style: TextStyle(fontSize: 13, color: vc.muted)),
+      ),
+    );
+    return Column(crossAxisAlignment: mine ? CrossAxisAlignment.end : CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+      bubble,
+      Transform.translate(offset: const Offset(0, -4), child: chip),
+    ]);
   }
 
   Widget _italic(IconData icon, String text, Color c, {double size = 14}) => Padding(
@@ -192,9 +228,9 @@ class _MediaViewState extends State<_MediaView> {
       m.localPath = path;
       if (open && m.kind != 'image') await OpenFilex.open(path);
     } on MediaExpired {
-      _error = 'No longer available';
+      _error = t('This media is no longer available');
     } catch (e) {
-      _error = 'Download failed — tap to retry';
+      _error = t('Download failed');
     } finally {
       if (mounted) setState(() => _progress = null);
     }
@@ -250,7 +286,7 @@ class _MediaViewState extends State<_MediaView> {
   }
 
   Widget _file(BuildContext context) {
-    final name = (meta['name'] as String?) ?? (m.kind == 'voice' ? 'Voice message' : 'File');
+    final name = (meta['name'] as String?) ?? (m.kind == 'voice' ? t('Voice message') : t('Document'));
     final size = (meta['size'] as num?) ?? (m.row['media_size'] as num?);
     final icon = switch (m.kind) {
       'video' => Icons.movie_outlined,
@@ -285,7 +321,7 @@ class _MediaViewState extends State<_MediaView> {
             const SizedBox(width: 10),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(m.kind == 'voice' ? 'Voice message' : name, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: widget.fg, fontWeight: FontWeight.w500)),
+                Text(m.kind == 'voice' ? t('Voice message') : name, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: widget.fg, fontWeight: FontWeight.w500)),
                 if (sub.isNotEmpty) Text(sub, style: TextStyle(color: widget.muted, fontSize: 12)),
                 if (p != null) Padding(padding: const EdgeInsets.only(top: 6), child: LinearProgressIndicator(value: p > 0 ? p : null, minHeight: 3)),
               ]),
