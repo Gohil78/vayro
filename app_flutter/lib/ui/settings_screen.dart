@@ -131,7 +131,6 @@ class SettingsBody extends StatelessWidget {
       ListTile(
         leading: const Icon(Icons.public_rounded),
         title: Text(t('Open Vayro on the website')),
-        subtitle: Text(t('For calls, big files and other features not in the app yet')),
         onTap: () => launchUrl(Uri.parse(VayroConfig.websiteUrl), mode: LaunchMode.externalApplication),
       ),
       ListTile(
@@ -206,13 +205,17 @@ class _BlockedScreenState extends State<BlockedScreen> {
 
 /// Starred messages (kept on this phone only, like the website).
 class StarredScreen extends StatelessWidget {
-  const StarredScreen({super.key});
+  const StarredScreen({super.key, this.chatId});
+
+  /// Only this chat's stars (chat menu → Starred messages).
+  final String? chatId;
 
   @override
   Widget build(BuildContext context) {
     final app = context.watch<VayroApp>();
     final vc = context.vc;
-    final list = app.flags?.starredAll ?? const [];
+    final all = app.flags?.starredAll ?? const [];
+    final list = chatId == null ? all : all.where((f) => f.chatId == chatId).toList();
     return Scaffold(
       appBar: AppBar(title: Text(t('Starred messages'))),
       body: list.isEmpty

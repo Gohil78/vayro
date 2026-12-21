@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:provider/provider.dart';
@@ -29,6 +30,7 @@ class MessageBubble extends StatelessWidget {
     required this.onLongPress,
     this.starred = false,
     this.onReactions,
+    this.onQuoteTap,
   });
 
   final ChatMessage m;
@@ -39,6 +41,9 @@ class MessageBubble extends StatelessWidget {
   final VoidCallback onLongPress;
   final bool starred;
   final VoidCallback? onReactions;
+
+  /// Tap on the quoted reply: scroll to the original message.
+  final VoidCallback? onQuoteTap;
 
   Tick get _tick {
     if (m.failed) return Tick.failed;
@@ -79,7 +84,9 @@ class MessageBubble extends StatelessWidget {
       if (p['fw'] == true) children.add(_italic(Icons.shortcut_rounded, t('Forwarded'), muted, size: 12));
       final rq = p['rq'];
       if (rq is Map) {
-        children.add(Container(
+        children.add(GestureDetector(
+          onTap: onQuoteTap,
+          child: Container(
           margin: const EdgeInsets.only(bottom: 4),
           padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
           decoration: BoxDecoration(color: fg.withValues(alpha: .08), borderRadius: BorderRadius.circular(8), border: Border(left: BorderSide(color: fg.withValues(alpha: .5), width: 3))),
@@ -87,7 +94,7 @@ class MessageBubble extends StatelessWidget {
             Text('${rq['s'] ?? ''}', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12, color: fg)),
             Text('${rq['t'] ?? ''}', maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: muted)),
           ]),
-        ));
+        )));
       }
       if (m.media != null) {
         children.add(m.kind == 'voice' && !m.isP2p ? VoicePlayer(m: m, fg: fg, muted: muted) : _MediaView(m: m, fg: fg, muted: muted));
@@ -97,7 +104,7 @@ class MessageBubble extends StatelessWidget {
         final jumbo = t.runes.isNotEmpty && t.runes.length <= 3 && t.runes.every((r) => r >= 0x2190 && r != 0x3000);
         textWidget = Padding(
           padding: const EdgeInsets.only(top: 2),
-          child: Text(text, style: TextStyle(color: fg, fontSize: jumbo ? 40 : 16, height: 1.3)),
+          child: jumbo ? Text(text, style: TextStyle(color: fg, fontSize: 40, height: 1.3)) : _Linkified(text: text, style: TextStyle(color: fg, fontSize: 16, height: 1.3)),
         );
       }
     }
@@ -409,4 +416,56 @@ class _PhotoView extends StatelessWidget {
         ]),
         body: Center(child: InteractiveViewer(maxScale: 5, child: Image.file(File(path)))),
       );
+}
+
+
+/// Message text with tappable links (website linkify()).
+class _Linkified extends StatefulWidget {
+  const _Linkified({required this.text, required this.style});
+  final String text;
+  final TextStyle style;
+  @override
+  State<_Linkified> createState() => _LinkifiedState();
+}
+
+class _LinkifiedState extends State<_Linkified> {
+  static final _re = RegExp(r'(https?://[^\s<]+|www\.[^\s<]+)', caseSensitive: false);
+  final List<TapGestureRecognizer> _taps = [];
+
+  @override
+  void dispose() {
+    for (final r in _taps) {
+      r.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final text = widget.text;
+    if (!_re.hasMatch(text)) return Text(text, style: widget.style);
+    for (final r in _taps) {
+      r.dispose();
+    }
+    _taps.clear();
+    final spans = <InlineSpan>[];
+    var at = 0;
+    for (final m in _re.allMatches(text)) {
+      if (m.start > at) spans.add(TextSpan(text: text.substring(at, m.start)));
+      var link = m.group(0)!;
+      var tail = '';
+      while (link.isNotEmpty && '.,!?)];:\'"'.contains(link[link.length - 1])) {
+        tail = link[link.length - 1] + tail;
+        link = link.substring(0, link.length - 1);
+      }
+      final url = link.toLowerCase().startsWith('www.') ? 'https://$link' : link;
+      final tap = TapGestureRecognizer()..onTap = () => launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+      _taps.add(tap);
+      spans.add(TextSpan(text: link, style: const TextStyle(decoration: TextDecoration.underline), recognizer: tap));
+      if (tail.isNotEmpty) spans.add(TextSpan(text: tail));
+      at = m.end;
+    }
+    if (at < text.length) spans.add(TextSpan(text: text.substring(at)));
+    return Text.rich(TextSpan(style: widget.style, children: spans));
+  }
 }

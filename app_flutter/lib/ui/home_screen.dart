@@ -1,7 +1,10 @@
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../calls/call_manager.dart';
+import '../calls/call_screen.dart';
 import '../data/models.dart';
 import '../data/vayro_app.dart';
 import '../i18n/i18n.dart';
@@ -60,11 +63,13 @@ class _HomeScreenState extends State<HomeScreen> {
     if (i == _tab && i == 2) _chatsKey.currentState?.scrollTop();
     setState(() => _tab = i);
     if (i == 0) _app.markAnnouncementsRead();
+    if (i == 1) _app.calls.markSeen();
   }
 
   @override
   Widget build(BuildContext context) {
     final app = context.watch<VayroApp>();
+    final missedCalls = context.watch<CallManager>().missedUnseen;
     final unreadChats = app.visibleChats().where((c) => !app.prefOf(c.id).muted && (c.unread > 0 || app.prefOf(c.id).markedUnread)).length;
     final p = app.profile;
     return PopScope(
@@ -82,7 +87,7 @@ class _HomeScreenState extends State<HomeScreen> {
         ]),
         bottomNavigationBar: GlassNavBar(index: _tab, onTap: _select, tabs: [
           GlassTab(icon: Icons.donut_large_rounded, activeIcon: Icons.donut_large_rounded, label: t('Updates'), badge: app.announcementsUnread),
-          GlassTab(icon: Icons.call_outlined, activeIcon: Icons.call_rounded, label: t('Calls')),
+          GlassTab(icon: Icons.call_outlined, activeIcon: Icons.call_rounded, label: t('Calls'), badge: _tab == 1 ? 0 : missedCalls),
           GlassTab(icon: Icons.chat_bubble_outline_rounded, activeIcon: Icons.chat_bubble_rounded, label: t('Chats'), badge: unreadChats),
           GlassTab(
             icon: Icons.person_outline_rounded,
@@ -98,6 +103,46 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     );
   }
+}
+
+/// Camera button (website camera pill): take a photo, pick the chat, send it.
+Future<void> cameraShot(BuildContext context) async {
+  final app = context.read<VayroApp>();
+  XFile? x;
+  try {
+    x = await ImagePicker().pickImage(source: ImageSource.camera, maxWidth: 1600, maxHeight: 1600, imageQuality: 82);
+  } catch (e) {
+    if (context.mounted) toast(context, '${t('Could not open the file')}: $e');
+    return;
+  }
+  if (x == null || !context.mounted) return;
+  final bytes = await x.readAsBytes();
+  if (!context.mounted) return;
+  final chats = app.visibleChats();
+  final c = await showModalBottomSheet<ChatSummary>(
+    context: context,
+    isScrollControlled: true,
+    builder: (sc) => SafeArea(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(sc).height * .7),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), child: Text(t('Send to…'), style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16))),
+          Flexible(
+            child: ListView(shrinkWrap: true, children: [
+              for (final ch in chats)
+                ListTile(
+                  leading: Avatar(name: app.chatName(ch), url: ch.isGroup ? null : app.avatarUrl(app.profiles[ch.peerId]), id: ch.isGroup ? ch.id : ch.peerId, group: ch.isGroup, size: 40),
+                  title: Text(app.chatName(ch), maxLines: 1, overflow: TextOverflow.ellipsis),
+                  onTap: () => Navigator.pop(sc, ch),
+                ),
+            ]),
+          ),
+        ]),
+      ),
+    ),
+  );
+  if (c == null || !context.mounted) return;
+  await openChat(context, c, sendOnOpen: (x.name, bytes));
 }
 
 /// Space so the last row is not under the floating tab bar.
@@ -177,6 +222,7 @@ class _ChatsTabState extends State<_ChatsTab> {
           child: Text(archived ? t('Archived') : t('Chats'), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 28)),
         ),
         actions: [
+          IconButton(tooltip: t('Camera'), icon: const Icon(Icons.photo_camera_outlined), onPressed: () => cameraShot(context)),
           IconButton(tooltip: t('New chat'), icon: const Icon(Icons.add_comment_outlined), onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const NewChatScreen()))),
         ],
       ),
@@ -387,25 +433,70 @@ class _UpdatesTab extends StatelessWidget {
 }
 
 // ---------------------------------------------------------------- Calls
+/// Recent calls on this phone (the website keeps its own list per browser).
 class _CallsTab extends StatelessWidget {
   const _CallsTab();
   @override
   Widget build(BuildContext context) {
     final vc = context.vc;
+    final app = context.watch<VayroApp>();
+    final cm = context.watch<CallManager>();
+    final log = cm.log;
     return Scaffold(
-      appBar: AppBar(title: Text(t('Calls'), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 28))),
-      body: Center(
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(32, 0, 32, _navSpace(context)),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Icon(Icons.call_outlined, size: 48, color: vc.muted),
-            const SizedBox(height: 12),
-            Text(t('No calls yet. Start one from a chat.'), textAlign: TextAlign.center, style: TextStyle(color: vc.muted)),
-            const SizedBox(height: 6),
-            Text(t('Voice and video calls work on the Vayro website for now.'), textAlign: TextAlign.center, style: TextStyle(color: vc.muted, fontSize: 12)),
-          ]),
-        ),
+      appBar: AppBar(
+        title: Text(t('Calls'), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 28)),
+        actions: [
+          if (log.isNotEmpty)
+            PopupMenuButton<String>(
+              onSelected: (v) async {
+                if (v == 'clear' && await confirm(context, title: t('Clear call log?'), ok: t('Clear'), danger: true)) await cm.clearLog();
+              },
+              itemBuilder: (_) => [PopupMenuItem(value: 'clear', child: Text(t('Clear call log')))],
+            ),
+        ],
       ),
+      body: log.isEmpty
+          ? Center(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(32, 0, 32, _navSpace(context)),
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(Icons.call_outlined, size: 48, color: vc.muted),
+                  const SizedBox(height: 12),
+                  Text(t('No calls yet. Start one from a chat.'), textAlign: TextAlign.center, style: TextStyle(color: vc.muted)),
+                ]),
+              ),
+            )
+          : ListView.builder(
+              padding: EdgeInsets.only(bottom: _navSpace(context)),
+              itemCount: log.length + 1,
+              itemBuilder: (_, i) {
+                if (i == 0) return Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 6), child: Text(t('Recent'), style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16)));
+                final e = log[i - 1];
+                final p = app.profiles[e.peer];
+                final name = app.nameOf(e.peer);
+                final dir = e.out ? t('Outgoing') : e.missed ? t('Missed') : t('Incoming');
+                return ListTile(
+                  leading: Avatar(name: name, url: app.avatarUrl(p), id: e.peer, size: 46),
+                  title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w600, color: e.missed ? vc.danger : null)),
+                  subtitle: Row(children: [
+                    Icon(e.out ? Icons.call_made_rounded : (e.missed ? Icons.call_missed_rounded : Icons.call_received_rounded), size: 15, color: e.missed ? vc.danger : vc.muted),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text('$dir${e.dur > 0 ? ' · ${fmtDur(e.dur)}' : ''} · ${fmtListTime(e.at)}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: vc.muted)),
+                    ),
+                  ]),
+                  trailing: IconButton(
+                    tooltip: t('Call'),
+                    icon: Icon(e.video ? Icons.videocam_outlined : Icons.call_outlined),
+                    onPressed: () => startCall(context, e.peer, video: e.video),
+                  ),
+                  onTap: () {
+                    final c = app.chats.values.where((c) => !c.isGroup && c.peerId == e.peer).firstOrNull;
+                    if (c != null) openChat(context, c);
+                  },
+                );
+              },
+            ),
     );
   }
 }

@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:provider/provider.dart';
 
+import '../calls/call_screen.dart';
 import '../crypto/e2e.dart' as e2e;
 import '../data/models.dart';
 import '../data/vayro_app.dart';
@@ -25,6 +26,43 @@ Future<void> openUserProfile(BuildContext context, String uid) {
   final app = context.read<VayroApp>();
   final chat = app.chats.values.where((c) => !c.isGroup && c.peerId == uid).firstOrNull;
   return Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ProfileScreen(uid: uid, chat: chat)));
+}
+
+/// The safety number with a contact (website showEncryption): compare it on
+/// both phones to be sure nobody is in the middle.
+Future<void> showSafetyNumber(BuildContext context, String peerId) async {
+  final app = context.read<VayroApp>();
+  Profile? p;
+  try {
+    p = await app.refreshProfile(peerId);
+  } catch (_) {
+    p = app.profiles[peerId];
+  }
+  final kid = p?.currentKeyId;
+  if (kid != null) {
+    try {
+      await app.crypto!.prefetchKeys([kid]);
+    } catch (_) {}
+  }
+  if (!context.mounted) return;
+  final jwk = kid == null ? null : app.crypto!.pubs[kid]?.jwk;
+  if (jwk == null) {
+    toast(context, t('{name} has not set up encryption yet.', {'name': app.nameOf(peerId)}));
+    return;
+  }
+  final groups = e2e.safetyNumber(app.uid, app.crypto!.keyPair.publicJwk, peerId, jwk);
+  await showDialog<void>(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: Text(t('Encryption & safety number')),
+      content: Column(mainAxisSize: MainAxisSize.min, children: [
+        Text(t('Messages and calls are end-to-end encrypted. Tap the name for the safety number.')),
+        const SizedBox(height: 12),
+        Wrap(spacing: 12, runSpacing: 6, children: [for (final g in groups) Text(g, style: const TextStyle(fontFamily: 'monospace', fontSize: 16))]),
+      ]),
+      actions: [TextButton(onPressed: () => Navigator.pop(c), child: Text(t('OK')))],
+    ),
+  );
 }
 
 class ProfileScreen extends StatefulWidget {
@@ -86,10 +124,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
               label: t('Message'),
               onTap: () => widget.fromChat ? Navigator.of(context).pop() : openChat(context, c, replace: true),
             ),
+            if (!blocked) _Act(icon: Icons.call_outlined, label: t('Voice'), onTap: () => startCall(context, widget.uid, video: false)),
+            if (!blocked) _Act(icon: Icons.videocam_outlined, label: t('Video'), onTap: () => startCall(context, widget.uid, video: true)),
           ]),
         _Card(title: t('About'), child: Text((p?.about ?? '').isEmpty ? '—' : p!.about!)),
         if (c != null) _Card(title: t('Media, links and docs'), child: _mediaGrid(context)),
-        if (c != null && app.crypto != null) _safety(context, app, p),
+        if (c != null && app.crypto != null && p?.currentKeyId != null) _safety(context, app, p),
         if (c != null)
           ListTile(
             leading: Icon(app.prefOf(c.id).muted ? Icons.notifications_active_outlined : Icons.notifications_off_outlined),
@@ -116,30 +156,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
-  Widget _safety(BuildContext context, VayroApp app, Profile? p) {
-    final kid = p?.currentKeyId;
-    final peerJwk = kid == null ? null : app.crypto!.pubs[kid]?.jwk;
-    if (peerJwk == null) return const SizedBox.shrink();
-    return ListTile(
-      leading: const Icon(Icons.shield_outlined),
-      title: Text(t('Encryption & safety number')),
-      onTap: () {
-        final groups = e2e.safetyNumber(app.uid, app.crypto!.keyPair.publicJwk, widget.uid, peerJwk);
-        showDialog<void>(
-          context: context,
-          builder: (c) => AlertDialog(
-            title: Text(t('Encryption & safety number')),
-            content: Column(mainAxisSize: MainAxisSize.min, children: [
-              Text(t('Messages and calls are end-to-end encrypted. Tap the name for the safety number.')),
-              const SizedBox(height: 12),
-              Wrap(spacing: 12, runSpacing: 6, children: [for (final g in groups) Text(g, style: const TextStyle(fontFamily: 'monospace', fontSize: 16))]),
-            ]),
-            actions: [TextButton(onPressed: () => Navigator.pop(c), child: Text(t('OK')))],
-          ),
-        );
-      },
-    );
-  }
+  Widget _safety(BuildContext context, VayroApp app, Profile? p) => ListTile(
+        leading: const Icon(Icons.shield_outlined),
+        title: Text(t('Encryption & safety number')),
+        onTap: () => showSafetyNumber(context, widget.uid),
+      );
 
   Widget _mediaGrid(BuildContext context) {
     final vc = context.vc;

@@ -41,8 +41,8 @@ export class ChatView {
         c.is_group ? avatar(c.title, null, 40) : avatar(this.app.chatName(c), this.app.avatarUrl(peer), 40),
         h('div', { class: 'chat-head-text' }, this.title, this.status)),
       h('div', { class: 'grow' }),
-      c.is_group ? null : iconBtn('phone', t('Voice call'), () => this.app.calls.start(c.peer_id, false)),
       c.is_group ? null : iconBtn('video', t('Video call'), () => this.app.calls.start(c.peer_id, true)),
+      c.is_group ? null : iconBtn('phone', t('Voice call'), () => this.app.calls.start(c.peer_id, false)),
       iconBtn('more', t('Chat options'), (e) => this.chatMenu(e.currentTarget)));
 
     this.notice = h('div', { class: 'chat-notice', hidden: true });

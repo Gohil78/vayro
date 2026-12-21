@@ -52,11 +52,13 @@ Future<void> _handle(Map<String, dynamic> data, bool systemShown) async {
     final np = await Notifier.notifyPrefs();
     final hiddenLocal = np['hidden']!.contains(chat);
     if (type == 'call') {
-      await Notifier.showSimple(
+      // The `push` function sends {type:'call', title: caller, body:
+      // 'Incoming voice call' | 'Incoming video call', chat}. Ring like a phone.
+      final body = (data['body'] as String?) ?? '';
+      await Notifier.showIncomingCall(
         chatId: chat,
         title: hiddenLocal ? 'Vayro' : (title?.isNotEmpty == true ? title! : 'Vayro'),
-        body: 'Incoming call — calls are not in this app version yet. Open Vayro on the website to answer.',
-        channel: chCalls,
+        body: body.toLowerCase().contains('video') ? 'Incoming video call' : 'Incoming voice call',
       );
       return;
     }

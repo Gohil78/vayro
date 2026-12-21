@@ -14,14 +14,14 @@ import 'theme.dart';
 import 'widgets/common.dart';
 
 /// Opens a chat, asking for the hidden-chats PIN first when needed.
-Future<void> openChat(BuildContext context, ChatSummary c, {bool replace = false}) async {
+Future<void> openChat(BuildContext context, ChatSummary c, {bool replace = false, (String, Uint8List)? sendOnOpen}) async {
   final app = context.read<VayroApp>();
   if (app.needsUnlock(c.id)) {
     final ok = await unlockHiddenDialog(context);
     if (!ok || !context.mounted) return;
   }
   if (app.prefOf(c.id).markedUnread) app.setPref(c.id, {'marked_unread': false});
-  final route = MaterialPageRoute<void>(builder: (_) => ChatScreen(chat: c));
+  final route = MaterialPageRoute<void>(builder: (_) => ChatScreen(chat: c, sendOnOpen: sendOnOpen));
   if (replace) {
     await Navigator.of(context).pushReplacement(route);
   } else {

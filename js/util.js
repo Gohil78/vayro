@@ -80,6 +80,11 @@ const P = {
   unread: '<path d="M20 12a8 8 0 01-11.6 7.1L4 20l1-4.2A8 8 0 1116 5.1"/><circle cx="19" cy="5" r="2.5" fill="currentColor"/>',
   callIn: '<path d="M5 4h3l2 5-2.5 1.5a11 11 0 006 6L15 14l5 2v3a2 2 0 01-2 2A16 16 0 013 6a2 2 0 012-2"/><path d="M15 3l-0 6h6M15 9l6-6"/>',
   callOut: '<path d="M5 4h3l2 5-2.5 1.5a11 11 0 006 6L15 14l5 2v3a2 2 0 01-2 2A16 16 0 013 6a2 2 0 012-2"/><path d="M21 9V3h-6M21 3l-6 6"/>',
+  key: '<circle cx="8" cy="15" r="4"/><path d="M10.8 12.2L20 3M16 7l3 3M18 5l2 2"/>',
+  share: '<path d="M12 3v12M7 8l5-5 5 5M5 13v6a2 2 0 002 2h10a2 2 0 002-2v-6"/>',
+  heart: '<path d="M12 20s-7-4.4-9-9a4.8 4.8 0 019-3 4.8 4.8 0 019 3c-2 4.6-9 9-9 9z"/>',
+  apps: '<rect x="4" y="4" width="6" height="6" rx="1.5"/><rect x="14" y="4" width="6" height="6" rx="1.5"/><rect x="4" y="14" width="6" height="6" rx="1.5"/><rect x="14" y="14" width="6" height="6" rx="1.5"/>',
+  auto: '<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 000 18z" fill="currentColor"/>',
   wifiOff: '<path d="M3 3l18 18M8.5 16.5a5 5 0 017 0M5 12.5a10 10 0 015.2-2.7M19 12.5a10 10 0 00-2.1-1.6M2 8.8a15 15 0 015.5-3.2M22 8.8A15 15 0 0012 5c-.7 0-1.3 0-2 .1M12 20h.01"/>',
 };
 export function icon(name, size = 22, cls = '') {

@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
 
+import '../calls/call_manager.dart';
 import '../config.dart';
 import '../crypto/e2e.dart' as e2e;
 import '../push/notifier.dart';
@@ -70,6 +71,9 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
   VayroApp(this.sb);
 
   final SupabaseClient sb;
+
+  /// Voice and video calls (js/calls.js port), alive while signed in.
+  late final CallManager calls = CallManager(this);
 
   AppStage stage = AppStage.loading;
   String? error;
@@ -206,6 +210,7 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
     unawaited(loadAnnouncements());
     _subscribe();
     _startPresence();
+    unawaited(calls.init().catchError((Object e) => debugPrint('calls: $e')));
     _refreshTimer = Timer.periodic(const Duration(seconds: 60), (_) => _keepSessionFresh());
     stage = AppStage.ready;
     notifyListeners();
@@ -216,6 +221,7 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void _teardown() {
+    if (me != null) calls.destroy();
     for (final ch in [_db, _prefsCh, _presence]) {
       if (ch != null) sb.removeChannel(ch);
     }
@@ -536,6 +542,24 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
         profiles[id] = profiles[id]?.merge(p) ?? Profile(p);
       }
     }
+  }
+
+  /// Cached profile, else loaded (null when RLS hides it: not a contact).
+  Future<Profile?> profileOf(String id) async {
+    if (!profiles.containsKey(id)) {
+      try {
+        await _loadProfiles([id]);
+      } catch (_) {}
+    }
+    return profiles[id];
+  }
+
+  /// Load names / photos for ids we do not know yet (call log).
+  Future<void> ensureProfiles(Iterable<String> ids) async {
+    try {
+      await _loadProfiles(ids);
+      notifyListeners();
+    } catch (_) {}
   }
 
   Future<Profile?> refreshProfile(String id) async {
@@ -1300,6 +1324,88 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
     announcements = [for (final a in announcements) {...a, 'is_read': true}];
     notifyListeners();
     await _rpcQuiet('mark_announcements_read');
+  }
+
+  // ------------------------------------------------------------ your data (port of exportData / deleteAccount)
+  /// Everything the server holds about me, with my sent messages decrypted
+  /// on the phone: the same JSON as the website's "Download my data".
+  Future<String> exportDataJson() async {
+    final prof = await sb.from('profiles').select().eq('id', uid).single();
+    final keys = await sb.from('device_keys').select('id,public_key,created_at').eq('user_id', uid);
+    final chatRows = (await sb.rpc('my_chats') as List).cast<Map<String, dynamic>>();
+    final sent = <Map<String, dynamic>>[];
+    for (var from = 0;; from += 500) {
+      final data = await sb.from('messages').select().eq('sender_id', uid).order('created_at', ascending: true).range(from, from + 499);
+      for (final r in data) {
+        final d = await crypto!.decrypt(r);
+        final m = d.payload?['m'];
+        sent.add({
+          'id': r['id'],
+          'chat_id': r['chat_id'],
+          'kind': r['kind'],
+          'created_at': r['created_at'],
+          'edited_at': r['edited_at'],
+          'deleted_at': r['deleted_at'],
+          'text': r['deleted_at'] != null ? null : d.payload != null ? (d.payload!['t'] ?? '') : '[encrypted for an older device — not readable here]',
+          if (m is Map) 'file': {'name': m['name'], 'size': m['size'], 'type': m['mime']},
+        });
+      }
+      if (data.length < 500) break;
+    }
+    final reacts = await sb.from('reactions').select('message_id,emoji,created_at').eq('user_id', uid);
+    return const JsonEncoder.withIndent('  ').convert({
+      'exported_at': DateTime.now().toUtc().toIso8601String(),
+      'app': VayroConfig.appName,
+      'note': 'Your personal data held by this service. Message text is decrypted on your device for this export; the server only stores ciphertext.',
+      'account': {'id': uid, 'email': me?.email, 'created_at': me?.createdAt},
+      'profile': prof,
+      'device_public_keys': keys,
+      'chats': [
+        for (final c in chatRows)
+          {
+            'chat_id': c['chat_id'],
+            'is_group': c['is_group'],
+            'title': c['title'],
+            if (c['peer_id'] != null) 'with': nameOf(c['peer_id'] as String),
+            'members': c['member_count'],
+            'last_message_at': c['last_message_at'],
+          },
+      ],
+      'messages_sent': sent,
+      'reactions': reacts,
+      'on_this_device': {
+        'starred': [
+          for (final f in flags?.starredAll ?? const []) {'id': f.id, 'chat': f.chatId, 'snippet': f.snippet, 'at': f.at, 'sender': f.sender},
+        ],
+      },
+    });
+  }
+
+  /// Delete the account and all its data (same steps as the website): my
+  /// uploaded files, then everything in the database, then this phone's copy.
+  Future<void> deleteAccount() async {
+    final files = (await sb.rpc('my_media_paths') as List).cast<Map<String, dynamic>>();
+    for (final bucket in ['media', 'avatars']) {
+      final paths = [for (final f in files) if (f['bucket_id'] == bucket && f['media_path'] is String) f['media_path'] as String];
+      for (var i = 0; i < paths.length; i += 100) {
+        await sb.storage.from(bucket).remove(paths.sublist(i, i + 100 > paths.length ? paths.length : i + 100));
+      }
+    }
+    await sb.rpc('delete_my_account');
+    final id = uid;
+    await Notifier.unregisterPush(sb);
+    try {
+      await MediaStore.clearAll();
+    } catch (_) {}
+    await StoredDeviceKey.forget(id);
+    await SecureStore.delete(_prefsKey);
+    await SecureStore.delete('vayro.calls.$id');
+    try {
+      await sb.auth.signOut(scope: SignOutScope.local);
+    } catch (_) {}
+    _teardown();
+    stage = AppStage.signedOut;
+    notifyListeners();
   }
 
   /// Reactions for a set of messages (user id → emoji per message).
