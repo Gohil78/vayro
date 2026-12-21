@@ -92,10 +92,22 @@ class YouTab extends StatefulWidget {
 class _YouTabState extends State<YouTab> {
   final _scroll = ScrollController();
   bool _collapsed = false;
+  List<YgApp> _yg = VayroConfig.alsoFromYg;
+
+  /// "Also from YG" list from the admin panel (table yg_apps). Keeps the
+  /// built-in list when offline or the table is missing.
+  Future<void> _loadYg() async {
+    try {
+      final rows = await context.read<VayroApp>().sb.from('yg_apps').select('name,url,icon,logo_url,sort').eq('enabled', true).order('sort').order('created_at');
+      final list = [for (final r in rows) YgApp.fromRow(r)].whereType<YgApp>().toList();
+      if (mounted) setState(() => _yg = list);
+    } catch (_) {/* keep the built-in list */}
+  }
 
   @override
   void initState() {
     super.initState();
+    _loadYg();
     _scroll.addListener(() {
       final c = _scroll.offset > 250;
       if (c != _collapsed) setState(() => _collapsed = c);
@@ -168,7 +180,7 @@ class _YouTabState extends State<YouTab> {
             ]),
           ),
           for (final s in sections) SliverToBoxAdapter(child: YouCard(items: s)),
-          if (VayroConfig.alsoFromYg.isNotEmpty) SliverToBoxAdapter(child: AlsoFromYgCard(apps: VayroConfig.alsoFromYg, onOpen: (url) => _openUrl(context, url))),
+          if (_yg.isNotEmpty) SliverToBoxAdapter(child: AlsoFromYgCard(apps: _yg, onOpen: (url) => _openUrl(context, url))),
           SliverToBoxAdapter(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(32, 8, 32, 8),
