@@ -26,8 +26,11 @@ import 'widgets/message_bubble.dart';
 import 'widgets/voice.dart';
 
 class ChatScreen extends StatefulWidget {
-  const ChatScreen({super.key, required this.chat});
+  const ChatScreen({super.key, required this.chat, this.sendOnOpen});
   final ChatSummary chat;
+
+  /// A photo taken with the Chats camera button: sent once the chat is open.
+  final (String, Uint8List)? sendOnOpen;
   @override
   State<ChatScreen> createState() => _ChatScreenState();
 }
@@ -64,6 +67,16 @@ class _ChatScreenState extends State<ChatScreen> {
       if (!_focus.hasFocus) _c.clearMyDraft();
     });
     _app.addListener(_appChanged);
+    final f = widget.sendOnOpen;
+    if (f != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        try {
+          await _c.sendFile(name: f.$1, bytes: f.$2);
+        } catch (_) {
+          if (mounted) toast(context, t('Could not send {name}', {'name': f.$1}));
+        }
+      });
+    }
   }
 
   /// A hidden chat closes when hidden chats lock again (app went to background).

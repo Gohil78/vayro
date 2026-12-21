@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -104,6 +105,46 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
+/// Camera button (website camera pill): take a photo, pick the chat, send it.
+Future<void> cameraShot(BuildContext context) async {
+  final app = context.read<VayroApp>();
+  XFile? x;
+  try {
+    x = await ImagePicker().pickImage(source: ImageSource.camera, maxWidth: 1600, maxHeight: 1600, imageQuality: 82);
+  } catch (e) {
+    if (context.mounted) toast(context, '${t('Could not open the file')}: $e');
+    return;
+  }
+  if (x == null || !context.mounted) return;
+  final bytes = await x.readAsBytes();
+  if (!context.mounted) return;
+  final chats = app.visibleChats();
+  final c = await showModalBottomSheet<ChatSummary>(
+    context: context,
+    isScrollControlled: true,
+    builder: (sc) => SafeArea(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(sc).height * .7),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), child: Text(t('Send to…'), style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16))),
+          Flexible(
+            child: ListView(shrinkWrap: true, children: [
+              for (final ch in chats)
+                ListTile(
+                  leading: Avatar(name: app.chatName(ch), url: ch.isGroup ? null : app.avatarUrl(app.profiles[ch.peerId]), id: ch.isGroup ? ch.id : ch.peerId, group: ch.isGroup, size: 40),
+                  title: Text(app.chatName(ch), maxLines: 1, overflow: TextOverflow.ellipsis),
+                  onTap: () => Navigator.pop(sc, ch),
+                ),
+            ]),
+          ),
+        ]),
+      ),
+    ),
+  );
+  if (c == null || !context.mounted) return;
+  await openChat(context, c, sendOnOpen: (x.name, bytes));
+}
+
 /// Space so the last row is not under the floating tab bar.
 double _navSpace(BuildContext context) => GlassNavBar.height + 24 + MediaQuery.paddingOf(context).bottom;
 
@@ -181,6 +222,7 @@ class _ChatsTabState extends State<_ChatsTab> {
           child: Text(archived ? t('Archived') : t('Chats'), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 28)),
         ),
         actions: [
+          IconButton(tooltip: t('Camera'), icon: const Icon(Icons.photo_camera_outlined), onPressed: () => cameraShot(context)),
           IconButton(tooltip: t('New chat'), icon: const Icon(Icons.add_comment_outlined), onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const NewChatScreen()))),
         ],
       ),

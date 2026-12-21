@@ -3,7 +3,6 @@
 // contact's photo with rings, name, "End-to-end encrypted", status / timer,
 // round glass buttons; red to hang up, green to accept. Video calls show the
 // other person full screen and your camera in a small corner tile.
-import 'dart:ui' show FontFeature;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';

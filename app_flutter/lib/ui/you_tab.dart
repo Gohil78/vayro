@@ -1,7 +1,9 @@
 import 'dart:ui' as ui;
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -530,8 +532,62 @@ class AccountScreen extends StatelessWidget {
         YouItem(icon: Icons.edit_outlined, label: t('Edit profile'), onTap: _editProfile),
         YouItem(icon: Icons.lock_reset_rounded, label: t('Change password'), onTap: changePasswordSheet),
       ]),
+      YouCard(items: [
+        YouItem(icon: Icons.download_rounded, label: t('Download my data'), onTap: exportDataFlow),
+        YouItem(icon: Icons.delete_forever_outlined, label: t('Delete my account and all data'), danger: true, onTap: deleteAccountFlow),
+      ]),
       YouCard(items: [YouItem(icon: Icons.logout_rounded, label: t('Sign out'), danger: true, onTap: signOutFlow)]),
     ]);
+  }
+}
+
+/// "Download my data": the same JSON as the website, shared with the phone's share sheet.
+Future<void> exportDataFlow(BuildContext context) async {
+  final app = context.read<VayroApp>();
+  toast(context, t('Preparing your data…'));
+  try {
+    final json = await app.exportDataJson();
+    final dir = await getTemporaryDirectory();
+    final f = File('${dir.path}/vayro-my-data-${DateTime.now().toIso8601String().substring(0, 10)}.json');
+    await f.writeAsString(json, flush: true);
+    await SharePlus.instance.share(ShareParams(files: [XFile(f.path, mimeType: 'application/json')], subject: 'Vayro data'));
+  } catch (e) {
+    if (context.mounted) toast(context, t('Export failed: {e}', {'e': '$e'}));
+  }
+}
+
+/// Delete the account and all data, after typing DELETE (like the website).
+Future<void> deleteAccountFlow(BuildContext context) async {
+  final app = context.read<VayroApp>();
+  final ctl = TextEditingController();
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (c) => StatefulBuilder(
+      builder: (c, setS) => AlertDialog(
+        title: Text(t('Delete account and all data?')),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(t('This permanently deletes your profile, your keys, every message you sent, your reactions and all files you uploaded. It cannot be undone. Type DELETE to confirm. · આ પાછું લાવી શકાશે નહીં.')),
+          const SizedBox(height: 12),
+          TextField(controller: ctl, autofocus: true, onChanged: (_) => setS(() {}), decoration: const InputDecoration(hintText: 'DELETE')),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: Text(t('Cancel'))),
+          TextButton(
+            onPressed: ctl.text.trim() == 'DELETE' ? () => Navigator.pop(c, true) : null,
+            child: Text(t('Delete forever'), style: TextStyle(color: ctl.text.trim() == 'DELETE' ? context.vc.danger : null)),
+          ),
+        ],
+      ),
+    ),
+  );
+  ctl.dispose();
+  if (ok != true || !context.mounted) return;
+  toast(context, t('Deleting…'));
+  try {
+    Navigator.of(context).popUntil((r) => r.isFirst);
+    await app.deleteAccount();
+  } catch (e) {
+    if (context.mounted) toast(context, t('Delete failed: {e}', {'e': '$e'}));
   }
 }
 
