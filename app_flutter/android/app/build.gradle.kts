@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
@@ -21,7 +23,7 @@ if (file("google-services.json").exists()) {
 // 3. Otherwise: debug keys locally, unsigned on CI.
 // Always sign with the SAME key, or phones must uninstall the app before updating.
 val keystoreFile: String? = System.getenv("ANDROID_KEYSTORE_FILE")?.takeIf { it.isNotBlank() }
-val ciSigningProps = java.util.Properties().apply {
+val ciSigningProps = Properties().apply {
     val f = rootProject.file("ci-signing/signing.properties")
     if (f.exists()) f.inputStream().use { load(it) }
 }
