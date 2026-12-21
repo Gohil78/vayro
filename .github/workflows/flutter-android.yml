@@ -40,7 +40,6 @@ jobs:
     timeout-minutes: 45
     env:
       HAS_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
-      APP_VERSION: 1.0.3
     defaults:
       run:
         working-directory: app_flutter
@@ -49,8 +48,12 @@ jobs:
 
       - name: Version (code must be higher than the old Capacitor app's)
         run: |
+          # Version name from pubspec.yaml ("version: 1.0.5+100002" -> 1.0.5), so the
+          # release title always matches the app. The code keeps growing with the run number.
+          APP_VERSION=$(sed -n 's/^version: *\([0-9.]*\).*/\1/p' pubspec.yaml | head -1)
+          echo "App version from pubspec.yaml: ${APP_VERSION}"
           echo "VERSION_CODE=$((100000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
-          echo "VERSION_NAME=${APP_VERSION}" >> "$GITHUB_ENV"
+          echo "VERSION_NAME=${APP_VERSION:-1.0.0}" >> "$GITHUB_ENV"
 
       - name: Signing key (secrets, else app_flutter/android/ci-signing)
         run: |
