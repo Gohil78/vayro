@@ -2,21 +2,9 @@ name: Android APK
 
 # Builds the Vayro web app (repo root) into an Android APK with Capacitor and
 # publishes it as https://github.com/Gohil78/vayro/releases/latest/download/vayro.apk
+# RETIRED: the native Flutter app (flutter-android.yml) now publishes vayro.apk.
+# Runs only by hand, so a website change no longer publishes the old app over it.
 on:
-  push:
-    branches: [main]
-    paths-ignore:
-      - '**.md'
-      - 'download.html'
-      - 'tests/**'
-      - 'screens/**'
-      - 'supabase/**'
-      - 'schema.sql'
-      - 'deploy.sh'
-      - 'firebase.json'
-      - '.github/workflows/publish-staged-apk.yml'
-      - 'app_flutter/**'
-      - '.github/workflows/flutter-android.yml'
   workflow_dispatch:
 
 permissions:

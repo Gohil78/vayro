@@ -447,10 +447,16 @@ class App {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'reactions' }, (p) => this.view?.onReaction(p.eventType, p.eventType === 'DELETE' ? p.old : p.new))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_members', filter: 'user_id=eq.' + this.me.id }, () => this.loadChats())
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'broadcasts' }, () => this.loadAnnouncements(true))
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_prefs', filter: 'user_id=eq.' + this.me.id }, (p) => { this.prefs.apply(p.eventType === 'DELETE' ? p.old : p.new, p.eventType === 'DELETE'); this.renderChatList(); this.updateTitle(); })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'blocks', filter: 'blocker=eq.' + this.me.id }, () => this.prefs.load().then(() => this.view?.refreshBlocked?.()))
       .subscribe((status) => { if (status === 'SUBSCRIBED' && this.wasDown) { this.wasDown = false; this.loadChats(); this.view && this.openChat(this.view.chat.id, false); } if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') this.wasDown = true; });
     this.subs.push(ch);
+    // chat_prefs / blocks come from the 2026-12-19 SQL. They are on their OWN
+    // channel: if those tables are missing, Realtime refuses the whole channel,
+    // and new messages must never depend on them.
+    const ch2 = this.sb.channel('prefs:' + this.me.id)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_prefs', filter: 'user_id=eq.' + this.me.id }, (p) => { this.prefs.apply(p.eventType === 'DELETE' ? p.old : p.new, p.eventType === 'DELETE'); this.renderChatList(); this.updateTitle(); })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'blocks', filter: 'blocker=eq.' + this.me.id }, () => this.prefs.load().then(() => this.view?.refreshBlocked?.()))
+      .subscribe();
+    this.subs.push(ch2);
   }
 
   async onMessageInsert(row) {
@@ -1123,6 +1129,11 @@ class App {
   setupLock(first = false) {
     return new Promise((resolve) => {
       let kind = this.prefs.lock?.kind || 'pin', done = false;
+      // Changing an existing lock always needs the current PIN / password,
+      // even when hidden chats are unlocked in this session.
+      const hasOld = !!this.prefs.lock;
+      const oldPin = this.prefs.lock?.kind !== 'password';
+      const old = hasOld ? h('input', { class: 'field', type: 'password', autocomplete: 'current-password', inputmode: oldPin ? 'numeric' : 'text', placeholder: oldPin ? t('Current PIN') : t('Current password') }) : null;
       const a = h('input', { class: 'field', type: 'password', autocomplete: 'new-password' });
       const b = h('input', { class: 'field', type: 'password', autocomplete: 'new-password' });
       const msg = h('p', { class: 'auth-msg', role: 'alert' });
@@ -1139,6 +1150,18 @@ class App {
         const v = a.value;
         if (kind === 'pin' ? !/^\d{4,8}$/.test(v) : v.length < 6) { msg.textContent = kind === 'pin' ? t('Use 4 to 8 digits.') : t('Use at least 6 characters.'); return; }
         if (v !== b.value) { msg.textContent = t('The two entries do not match.'); return; }
+        if (hasOld) {
+          if (!old.value) { msg.textContent = t('Enter your current PIN or password first.'); return; }
+          if (Date.now() < (this.lockWait || 0)) { msg.textContent = t('Too many tries. Wait a moment.'); return; }
+          save.disabled = true;
+          if (!(await this.prefs.check(old.value))) {
+            save.disabled = false; old.value = '';
+            this.badTries = (this.badTries || 0) + 1;
+            if (this.badTries >= 5) { this.lockWait = Date.now() + 30000; this.badTries = 0; }
+            msg.textContent = t('The current PIN or password is wrong.'); return;
+          }
+          this.badTries = 0;
+        }
         save.disabled = true;
         await this.prefs.setSecret(v, kind);
         this.prefs.unlocked = true; done = true; s.close(); toast(t('Hidden chats lock saved')); resolve(true);
@@ -1146,7 +1169,7 @@ class App {
       const s = sheet(h('div', { class: 'dialog' }, h('div', { class: 'shield-hero' }, icon('lock', 34)),
         h('h3', null, first ? t('Lock your hidden chats') : t('Change hidden chats lock')),
         h('p', { class: 'muted' }, t('Hidden chats disappear from your chat list. You will need this PIN or password to open them on any device.')),
-        seg, a, b, msg, h('div', { class: 'row-end' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => s.close() }, t('Cancel')), save)),
+        old, seg, a, b, msg, h('div', { class: 'row-end' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => s.close() }, t('Cancel')), save)),
       { onClose: () => { if (!done) resolve(false); } });
     });
   }
@@ -1361,7 +1384,7 @@ class App {
       item('star', t('Starred messages'), () => { close(); this.showStarred(); }),
       item('archive', t('Archived chats'), () => { close(); this.showTab('chats'); this.showArchived = true; this.renderChatList(); }),
       h('h4', { class: 'set-h' }, t('Privacy')),
-      item('eyeOff', t('Hidden chats'), () => { close(); this.prefs.lock ? this.unlockHidden(() => this.setupLock()) : this.setupLock(); }, h('small', null, this.prefs.lock ? (this.prefs.lock.kind === 'pin' ? t('PIN set — change') : t('Password set — change')) : t('Set PIN'))),
+      item('eyeOff', t('Hidden chats'), () => { close(); this.setupLock(!this.prefs.lock); }, h('small', null, this.prefs.lock ? (this.prefs.lock.kind === 'pin' ? t('PIN set — change') : t('Password set — change')) : t('Set PIN'))),
       item('ban', t('Blocked contacts'), () => { close(); this.showBlocked(); }, h('small', null, String(blockedN))),
       h('h4', { class: 'set-h' }, t('Notifications')),
       notifBtn,

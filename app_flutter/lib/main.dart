@@ -46,6 +46,18 @@ Future<void> main() async {
     FirebaseMessaging.onMessage.listen((m) {
       if (m.data['type'] == 'call') unawaited(handlePushData(m.data));
     });
+    // Tapping a notification that Android showed itself (the push's own
+    // "notification" part) opens that chat too.
+    void openFrom(RemoteMessage m) {
+      final chat = m.data['chat'] as String?;
+      if (chat != null && chat.isNotEmpty) app.pendingOpen.value = chat;
+    }
+
+    FirebaseMessaging.onMessageOpenedApp.listen(openFrom);
+    try {
+      final first = await FirebaseMessaging.instance.getInitialMessage();
+      if (first != null) openFrom(first);
+    } catch (_) {}
   }
   try {
     await initializeDateFormatting();

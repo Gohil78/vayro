@@ -9,10 +9,10 @@ import '../util/format.dart';
 import 'chat_actions.dart';
 import 'hidden_chats.dart';
 import 'new_chat_screen.dart';
-import 'settings_screen.dart';
 import 'theme.dart';
 import 'widgets/common.dart';
 import 'widgets/glass_nav.dart';
+import 'you_tab.dart';
 
 /// Main screen: Updates, Calls, Chats, You with the floating glass tab bar
 /// (the website's mobile tab bar).
@@ -78,7 +78,7 @@ class _HomeScreenState extends State<HomeScreen> {
           const _UpdatesTab(),
           const _CallsTab(),
           _ChatsTab(key: _chatsKey),
-          const _YouTab(),
+          YouTab(bottomPadding: _navSpace(context)),
         ]),
         bottomNavigationBar: GlassNavBar(index: _tab, onTap: _select, tabs: [
           GlassTab(icon: Icons.donut_large_rounded, activeIcon: Icons.donut_large_rounded, label: t('Updates'), badge: app.announcementsUnread),
@@ -410,12 +410,4 @@ class _CallsTab extends StatelessWidget {
   }
 }
 
-// ---------------------------------------------------------------- You
-class _YouTab extends StatelessWidget {
-  const _YouTab();
-  @override
-  Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: Text(t('You'), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 28))),
-        body: SettingsBody(bottomPadding: _navSpace(context)),
-      );
-}
+// The You tab is in you_tab.dart.

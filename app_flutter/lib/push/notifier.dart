@@ -117,6 +117,16 @@ class Notifier {
     try {
       await plugin.cancel(id: idFor(chatId));
     } catch (_) {}
+    await cancelSystem(chatId);
+  }
+
+  /// Remove the notification Android showed by itself for a push that had a
+  /// "notification" part (FCM uses the push's tag, which is the chat id, and id 0).
+  static Future<void> cancelSystem(String chatId) async {
+    if (chatId.isEmpty) return;
+    try {
+      await plugin.cancel(id: 0, tag: chatId);
+    } catch (_) {}
   }
 
   // ---- muted / hidden / blocked lists written by the app (fallback for the push isolate)
@@ -143,6 +153,7 @@ class Notifier {
     String? groupTitle,
     bool hidden = false,
     DateTime? at,
+    bool silent = false,
   }) async {
     await init();
     final s = await _readState();
@@ -154,12 +165,12 @@ class Notifier {
 
     if (hidden) {
       await _writeState(s);
-      return showSimple(chatId: chatId, title: 'Vayro', body: 'New message');
+      return showSimple(chatId: chatId, title: 'Vayro', body: 'New message', silent: silent);
     }
     final nt = notifTextFor(senderName: senderName, kind: kind, payload: payload, groupTitle: groupTitle);
     if (nt.isFile) {
       await _writeState(s);
-      return showSimple(chatId: chatId, title: nt.title, body: nt.body, channel: chFiles);
+      return showSimple(chatId: chatId, title: nt.title, body: nt.body, channel: chFiles, silent: silent);
     }
     final lines = ((s['lines'] as Map)[chatId] as List? ?? []).cast<Map>().toList();
     final text = groupTitle != null ? nt.body : nt.body;
@@ -189,6 +200,7 @@ class Notifier {
         category: AndroidNotificationCategory.message,
         styleInformation: style,
         autoCancel: true,
+        silent: silent,
       ),
       iOS: DarwinNotificationDetails(threadIdentifier: chatId),
     );
@@ -201,7 +213,7 @@ class Notifier {
     );
   }
 
-  static Future<void> showSimple({required String chatId, required String title, required String body, String channel = chMessages}) async {
+  static Future<void> showSimple({required String chatId, required String title, required String body, String channel = chMessages, bool silent = false}) async {
     await init();
     final details = NotificationDetails(
       android: AndroidNotificationDetails(
@@ -212,6 +224,7 @@ class Notifier {
         category: channel == chCalls ? AndroidNotificationCategory.call : AndroidNotificationCategory.message,
         styleInformation: BigTextStyleInformation(body),
         autoCancel: true,
+        silent: silent,
       ),
       iOS: const DarwinNotificationDetails(),
     );

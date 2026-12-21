@@ -40,6 +40,12 @@ class ChatController extends ChangeNotifier {
 
   ChatMessage? replyTo;
 
+  /// Safety net for missed realtime inserts: every 3 s while realtime is
+  /// down, every 15 s otherwise.
+  Timer? _poll;
+  int _pollTick = 0;
+  bool _polling = false;
+
   /// Message being edited (own text, within 2 minutes).
   ChatMessage? editing;
 
@@ -64,11 +70,41 @@ class ChatController extends ChangeNotifier {
     _joinRealtime();
     await _loadInitial();
     unawaited(app.markRead(chat.id));
+    _poll = Timer.periodic(const Duration(seconds: 3), (_) {
+      _pollTick++;
+      if (!app.realtimeOk || _pollTick % 5 == 0) unawaited(_pollNew());
+    });
+  }
+
+  /// Fetch rows newer than the newest one we have from the server.
+  Future<void> _pollNew() async {
+    if (_polling || !_alive || app.crypto == null) return;
+    _polling = true;
+    try {
+      String? since;
+      for (final m in msgs.reversed) {
+        if (m.pending || m.failed) continue;
+        since = m.row['created_at'] as String?;
+        if (since != null) break;
+      }
+      // Empty chat: everything since a minute before we opened it.
+      since ??= DateTime.now().toUtc().subtract(const Duration(minutes: 1)).toIso8601String();
+      final rows = await app.fetchNewer(chat.id, since);
+      for (final r in rows) {
+        if (!_alive) return;
+        if (_byId[r['id']]?.pending == false) continue;
+        await app.injectInsert(r);
+      }
+    } catch (_) {
+    } finally {
+      _polling = false;
+    }
   }
 
   @override
   void dispose() {
     _alive = false;
+    _poll?.cancel();
     if (app.openChatId == chat.id) app.openChatId = null;
     _sub?.cancel();
     for (final tm in _typing.values) {

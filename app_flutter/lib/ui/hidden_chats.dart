@@ -48,6 +48,12 @@ class _LockSetup extends StatefulWidget {
 
 class _LockSetupState extends State<_LockSetup> {
   late String _kind = context.read<VayroApp>().hiddenLock?.kind ?? 'pin';
+
+  /// A lock already exists: changing it needs the current PIN / password,
+  /// even when hidden chats are unlocked right now.
+  late final bool _needOld = context.read<VayroApp>().hiddenLock != null;
+  late final bool _oldIsPin = context.read<VayroApp>().hiddenLock?.isPin ?? true;
+  final _old = TextEditingController();
   final _a = TextEditingController();
   final _b = TextEditingController();
   String? _msg;
@@ -55,12 +61,14 @@ class _LockSetupState extends State<_LockSetup> {
 
   @override
   void dispose() {
+    _old.dispose();
     _a.dispose();
     _b.dispose();
     super.dispose();
   }
 
   Future<void> _save() async {
+    if (_busy) return;
     final v = _a.text;
     final pin = _kind == 'pin';
     if (pin ? !HiddenLock.validPin(v) : !HiddenLock.validPassword(v)) {
@@ -72,7 +80,27 @@ class _LockSetupState extends State<_LockSetup> {
       return;
     }
     setState(() => _busy = true);
-    await context.read<VayroApp>().setHiddenLock(v, _kind);
+    final app = context.read<VayroApp>();
+    if (_needOld) {
+      if (_old.text.isEmpty) {
+        setState(() {
+          _busy = false;
+          _msg = t('Enter your current PIN or password first.');
+        });
+        return;
+      }
+      final err = await app.unlockHidden(_old.text);
+      if (!mounted) return;
+      if (err != null) {
+        _old.clear();
+        setState(() {
+          _busy = false;
+          _msg = err == t('Wrong PIN or password') ? t('The current PIN or password is wrong.') : err;
+        });
+        return;
+      }
+    }
+    await app.setHiddenLock(v, _kind);
     if (!mounted) return;
     toast(context, t('Hidden chats lock saved'));
     Navigator.pop(context, true);
@@ -90,6 +118,17 @@ class _LockSetupState extends State<_LockSetup> {
         const SizedBox(height: 6),
         Text(t('Hidden chats disappear from your chat list. You will need this PIN or password to open them on any device.'),
             textAlign: TextAlign.center, style: TextStyle(color: context.vc.muted)),
+        if (_needOld) ...[
+          const SizedBox(height: 14),
+          TextField(
+            controller: _old,
+            obscureText: true,
+            autofocus: true,
+            keyboardType: _oldIsPin ? TextInputType.number : TextInputType.visiblePassword,
+            inputFormatters: _oldIsPin ? [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(8)] : null,
+            decoration: InputDecoration(hintText: _oldIsPin ? t('Current PIN') : t('Current password')),
+          ),
+        ],
         const SizedBox(height: 14),
         SegmentedButton<String>(
           segments: [ButtonSegment(value: 'pin', label: Text(t('PIN'))), ButtonSegment(value: 'password', label: Text(t('Password')))],
@@ -104,7 +143,7 @@ class _LockSetupState extends State<_LockSetup> {
         TextField(
           controller: _a,
           obscureText: true,
-          autofocus: true,
+          autofocus: !_needOld,
           keyboardType: pin ? TextInputType.number : TextInputType.visiblePassword,
           inputFormatters: pin ? [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(8)] : null,
           decoration: InputDecoration(hintText: pin ? t('New PIN (4–8 digits)') : t('New password (at least 6 characters)')),
