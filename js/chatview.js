@@ -111,6 +111,7 @@ export class ChatView {
     if (this.app.audioOwner?.view === this) this.app.stopAudio();
     this.msgs.clear(); this.list = []; this.flags.clear(); this.typing.clear();
     this.el?.remove();
+    this.composerRO?.disconnect();
     this.el = this.listEl = this.scroller = null;
   }
 
@@ -432,30 +433,51 @@ export class ChatView {
     if (this.chat.is_group && !mine && groupStart) bubble.append(h('div', { class: 'sender', style: { color: `hsl(${this.app.hueOf(m.row.sender_id)} 70% var(--name-l))` } }, this.app.nameOf(m.row.sender_id)));
 
     if (m.deleted || m.row.deleted_at) {
-      bubble.classList.add('deleted');
-      bubble.append(h('span', { class: 'del-text' }, icon('trash', 14), mine ? ' ' + t('You deleted this message') : ' ' + t('This message was deleted')), this.meta(m, mine));
+      bubble.classList.add('deleted', 'inline-meta');
+      bubble.append(h('span', { class: 'del-text' }, icon('trash', 14), mine ? ' ' + t('You deleted this message') : ' ' + t('This message was deleted'), this.metaSpace(m, mine)), this.meta(m, mine));
       return row;
     }
     if (m.err) {
-      bubble.classList.add('locked');
+      bubble.classList.add('locked', 'inline-meta');
       bubble.append(h('span', { class: 'del-text' }, icon('lock', 14),
-        m.err === 'otherdevice' || m.err === 'nokey' ? ' ' + t('Sent before this device was set up — it can’t be decrypted here.') : ' ' + t('This message could not be decrypted.')), this.meta(m, mine));
+        m.err === 'otherdevice' || m.err === 'nokey' ? ' ' + t('Sent before this device was set up — it can’t be decrypted here.') : ' ' + t('This message could not be decrypted.'), this.metaSpace(m, mine)), this.meta(m, mine));
       return row;
     }
     const p = m.payload || {};
+    // Group notices ("Ravi added Mira", "Mira left"): a small centred line.
+    const sys = p.sys && typeof p.sys.a === 'string' ? this.app.groupNoticeText?.(p.sys, m.row.sender_id) : '';
+    if (sys) {
+      row.className = 'row sys-row'; row.replaceChildren(h('div', { class: 'sys-line' }, sys));
+      return row;
+    }
     if (p.fw) bubble.append(h('div', { class: 'fw' }, icon('forward', 13), ' Forwarded'));
     if (p.rq) {
       bubble.append(h('button', { class: 'quote', type: 'button', dataset: { act: 'goto', target: m.row.reply_to || '' } },
         h('b', null, p.rq.s || ''), h('span', null, p.rq.t || '')));
     }
     if (p.m) bubble.append(this.renderMedia(m));
-    if (p.t) bubble.append(h('div', { class: 'text' + (/^\p{Extended_Pictographic}{1,3}$/u.test(p.t.trim()) ? ' jumbo' : '') }, linkify(p.t)));
+    if (p.t) {
+      const jumbo = /^\p{Extended_Pictographic}{1,3}$/u.test(p.t.trim());
+      // WhatsApp style: the bubble is as wide as its text and the time sits on
+      // the last line when it fits (an invisible copy of the time keeps room
+      // for it at the end of the text; the visible time is drawn over it).
+      const inline = !jumbo;
+      bubble.append(h('div', { class: 'text' + (jumbo ? ' jumbo' : '') }, linkify(p.t), inline ? this.metaSpace(m, mine) : null));
+      if (inline) bubble.classList.add('inline-meta');
+    }
     if (p.m && !p.t && (m.row.kind === 'image' || m.row.kind === 'video')) bubble.classList.add('media-only');
     bubble.append(this.meta(m, mine));
+    if (m.failed) {
+      bubble.classList.add('failed');
+      row.append(h('button', { class: 'fail-note', type: 'button', dataset: { act: 'failed' } }, icon('info', 13), ' ', t('Not sent. Tap to resend.')));
+    }
     if (this.flags.get(m.row.id)?.star) bubble.classList.add('starred');
     this.renderReactions(m, row);
     return row;
   }
+
+  /** Invisible copy of the time at the end of the text (keeps room for the real one). */
+  metaSpace(m, mine) { const el = this.meta(m, mine); el.className = 'meta meta-space'; el.setAttribute('aria-hidden', 'true'); return el; }
 
   meta(m, mine) {
     const dead = !!(m.deleted || m.row.deleted_at);
@@ -467,7 +489,7 @@ export class ChatView {
   }
 
   ticks(m) {
-    if (m.failed) return h('span', { class: 'ticks failed', title: t('Not sent — tap and hold to retry') }, icon('info', 14));
+    if (m.failed) return h('span', { class: 'ticks failed', title: t('Not sent. Tap to resend.'), dataset: { act: 'failed' }, role: 'button' }, icon('info', 14));
     if (m.pending) return h('span', { class: 'ticks', title: m.queued ? t('Waiting for network') : t('Sending') }, icon('clock', 13));
     const recips = Math.max(0, (this.chat.member_count || 2) - 1);
     const rs = [...m.receipts.values()];
@@ -594,7 +616,12 @@ export class ChatView {
       if ((e.key === 'Enter' || e.key === 'ContextMenu') && e.target.classList.contains('bubble')) { e.preventDefault(); this.openMenu(e.target.closest('.row').dataset.id, e.target); }
     });
     L.addEventListener('click', (e) => {
-      const a = e.target.closest('[data-act]'); if (!a) return;
+      const a = e.target.closest('[data-act]');
+      if (!a) {
+        const fb = e.target.closest('.bubble.failed');
+        if (fb && !getSelection()?.toString()) this.openMenu(fb.closest('.row').dataset.id, fb);
+        return;
+      }
       const row = a.closest('.row'); const m = row && this.msgs.get(row.dataset.id); if (!m) return;
       const act = a.dataset.act;
       if (act === 'goto') this.gotoMsg(a.dataset.target);
@@ -604,6 +631,7 @@ export class ChatView {
       } else if (act === 'play') this.playAudio(m, a.closest('.audio'));
       else if (act === 'doc') this.openDoc(m, a);
       else if (act === 'reactinfo') this.reactionInfo(m);
+      else if (act === 'failed' && m.failed) this.openMenu(m.row.id, row.querySelector('.bubble'));
     });
   }
 
@@ -672,7 +700,7 @@ export class ChatView {
       h('button', { type: 'button', class: 'more-emoji', 'aria-label': t('More reactions'), onclick: act(() => {
         const s = sheet(emojiPicker((e) => { s.close(); this.react(m, e); }));
       }) }, icon('plus', 18))) : null;
-    if (m.failed) items.splice(0, items.length, ['send', t('Retry'), act(() => this.app.retry(id))], ['trash', t('Delete'), act(() => this.app.discard(id)), 'danger']);
+    if (m.failed) items.splice(0, items.length, ['send', t('Resend'), act(() => this.app.retry(id))], ['trash', t('Delete'), act(() => this.app.discard(id)), 'danger']);
     const menu = h('div', { class: 'msg-menu glass', role: 'menu' }, m.failed ? null : react,
       h('div', { class: 'menu-items' }, items.map(([ic, label, fn, cls]) => h('button', { type: 'button', role: 'menuitem', class: cls || '', onclick: fn }, icon(ic, 18), h('span', null, label)))));
     const back = h('div', { class: 'menu-back', onclick: close });
@@ -784,8 +812,22 @@ export class ChatView {
         attachItem('file', t('Document'), 'grad-d', () => { s.close(); pickFiles('*/*'); })));
     });
     this.recBar = h('div', { class: 'rec-bar', hidden: true });
-    const row = h('div', { class: 'composer-row' }, h('div', { class: 'composer-pill glass' }, emojiBtn, ta, attach), sendBtn);
+    // WhatsApp (iOS) layout: round +, pill text box with the emoji button inside,
+    // camera, round green mic / send. The bar floats over the chat (no solid background).
+    attach.classList.add('c-round', 'c-plus'); attach.replaceChildren(icon('plus', 22));
+    emojiBtn.classList.add('c-emoji');
+    const cam = iconBtn('camera', t('Camera'), () => pickFiles('image/*', 'environment'));
+    cam.classList.add('c-cam');
+    const row = h('div', { class: 'composer-row' }, attach, h('div', { class: 'composer-pill' }, ta, emojiBtn), cam, sendBtn);
+    const syncCam = () => { cam.hidden = !!(ta.value.trim() || this.editing); attach.hidden = !!this.editing; };
+    ta.addEventListener('input', syncCam);
+    const prevRefresh = this.refreshSend; this.refreshSend = () => { prevRefresh(); syncCam(); };
     this.composerWrap = h('footer', { class: 'composer' }, this.banner, this.recBar, row, fileIn);
+    // keep room under the last message for the floating bar
+    if (self.ResizeObserver) {
+      this.composerRO = new ResizeObserver(() => { if (this.el) this.el.style.setProperty('--composer-h', this.composerWrap.offsetHeight + 'px'); });
+      this.composerRO.observe(this.composerWrap);
+    }
     // drag & drop on desktop
     this.composerWrap.addEventListener('dragover', (e) => e.preventDefault());
     return this.composerWrap;

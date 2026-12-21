@@ -781,7 +781,15 @@ class App {
   // ---------------------------------------------------------------- tabs (mobile)
   showTab(tab) {
     if (tab === this.tab && tab === 'chats') { this.listEl.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+    const order = ['updates', 'calls', 'chats', 'you'];
+    const dir = Math.sign(order.indexOf(tab) - order.indexOf(this.tab));
     this.tab = tab; this.shell.dataset.tab = tab;
+    // Section switch: the new content slides in from the side of its tab (like the app).
+    if (dir && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const pane = this.shell.querySelector('.pane-list');
+      pane?.style.setProperty('--tab-dir', String(dir));
+      pane?.classList.remove('tab-enter'); void pane?.offsetWidth; pane?.classList.add('tab-enter');
+    }
     this.mTitle.textContent = { chats: t('Chats'), updates: t('Updates'), calls: t('Calls'), you: t('You') }[tab];
     if (tab === 'calls') { localStorage.setItem('hush.callsSeen', String(Date.now())); }
     if (tab !== 'chats') this.renderTabBody();
@@ -794,11 +802,86 @@ class App {
     const tab = (id, ic, label, badge) => h('button', { class: 'tab' + (this.tab === id ? ' active' : ''), type: 'button', role: 'tab', 'aria-selected': String(this.tab === id), onclick: () => { haptic(4); this.showTab(id); } },
       h('span', { class: 'tab-ic' }, typeof ic === 'string' ? icon(ic, 25) : ic, badge ? h('span', { class: 'tbadge' }, badge > 99 ? '99+' : String(badge)) : null),
       h('span', { class: 'tab-label' }, label));
+    if (!this.tabPill) {
+      this.tabPill = h('span', { class: 'tab-pill', 'aria-hidden': 'true' });
+      this.bindTabDrag();
+      addEventListener('resize', () => this.moveTabPill(true));
+    }
     this.tabbar.replaceChildren(
-      tab('updates', 'updates', t('Updates'), this.officialUnread()),
+      this.tabPill,
+      tab('updates', 'updates', t('Updates'), this.officialUnread() + (this.status?.unseenPeople() || 0)),
       tab('calls', 'phone', t('Calls'), this.missedCalls()),
       tab('chats', 'chat', t('Chats'), unread),
       tab('you', avatar(this.myName(), this.avatarUrl(this.profile), 27, 'tab-av'), t('You')));
+    this.moveTabPill();
+  }
+
+  /** Liquid-glass selector (port of the app's glass_nav): the leading edge runs
+   *  ahead (easeOutCubic), the trailing edge catches up with a soft overshoot
+   *  (easeOutBack), and the drop bulges a little while it moves. */
+  moveTabPill(instant = false) {
+    const pill = this.tabPill, bar = this.tabbar; if (!pill || !bar) return;
+    const tabs = [...bar.querySelectorAll('.tab')]; if (!tabs.length) return;
+    const to = Math.max(0, ['updates', 'calls', 'chats', 'you'].indexOf(this.tab));
+    const place = (l, r, bulge = 0) => {
+      const a = tabs[0], tw = a.offsetWidth + 2;
+      if (!a.offsetWidth) return false;
+      pill.style.left = (a.offsetLeft + l * tw) + 'px';
+      pill.style.width = ((r - l) * tw - 2) + 'px';
+      pill.style.transform = `scaleY(${1 + bulge * 0.08})`;
+      const over = Math.max(0, Math.min(tabs.length - 1, Math.round((l + r) / 2 - 0.5)));
+      tabs.forEach((el, i) => el.classList.toggle('under', i === over));
+      return true;
+    };
+    cancelAnimationFrame(this.pillRaf);
+    const from = this.pillAt ?? to;
+    if (instant || from === to || this.pillDrag != null || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      if (this.pillDrag == null) { this.pillAt = to; place(to, to + 1); }
+      return;
+    }
+    const outCubic = (x) => 1 - Math.pow(1 - x, 3);
+    const outBack = (x) => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); };
+    const iv = (x, a, b, f) => f(Math.min(1, Math.max(0, (x - a) / (b - a))));
+    const d = to - from, t0 = performance.now(), dur = 560;
+    const step = (now) => {
+      const k = Math.min(1, (now - t0) / dur);
+      const lead = iv(k, 0, 0.72, outCubic), trail = iv(k, 0.12, 1, outBack);
+      let l, r;
+      if (d >= 0) { r = from + 1 + d * lead; l = from + d * trail; } else { l = from + d * lead; r = from + 1 + d * trail; }
+      if (r - l < 0.62) { const m = (l + r) / 2; l = m - 0.31; r = m + 0.31; }
+      this.pillAt = (l + r) / 2 - 0.5;
+      place(l, r, Math.sin(Math.PI * k));
+      if (k < 1) this.pillRaf = requestAnimationFrame(step); else { this.pillAt = to; place(to, to + 1); }
+    };
+    this.pillRaf = requestAnimationFrame(step);
+  }
+
+  /** Drag the selector with a finger; it snaps to the nearest tab (like the app). */
+  bindTabDrag() {
+    const bar = this.tabbar; let x0 = 0, at0 = 0, moved = false;
+    const order = ['updates', 'calls', 'chats', 'you'];
+    bar.addEventListener('pointerdown', (e) => { x0 = e.clientX; at0 = this.pillAt ?? order.indexOf(this.tab); moved = false; this.pillDragging = true; });
+    bar.addEventListener('pointermove', (e) => {
+      if (!this.pillDragging) return;
+      const tw = (bar.querySelector('.tab')?.offsetWidth || 80) + 2, dx = e.clientX - x0;
+      if (!moved && Math.abs(dx) < 10) return;
+      moved = true; this.pillDrag = Math.max(-0.15, Math.min(order.length - 0.85, at0 + dx / tw));
+      const tabs = [...bar.querySelectorAll('.tab')], a = tabs[0];
+      this.tabPill.style.left = (a.offsetLeft + this.pillDrag * tw) + 'px';
+      this.tabPill.style.width = (tw - 2) + 'px';
+      this.tabPill.style.transform = 'scaleY(1.08)';
+    });
+    const end = () => {
+      if (!this.pillDragging) return; this.pillDragging = false;
+      if (!moved || this.pillDrag == null) { this.pillDrag = null; return; }
+      const target = Math.max(0, Math.min(order.length - 1, Math.round(this.pillDrag)));
+      this.pillAt = this.pillDrag; this.pillDrag = null; moved = false;
+      this.pillDragSuppress = true; setTimeout(() => { this.pillDragSuppress = false; }, 60);
+      haptic(4);
+      if (order[target] === this.tab) this.moveTabPill(); else this.showTab(order[target]);
+    };
+    bar.addEventListener('pointerup', end); bar.addEventListener('pointercancel', end);
+    bar.addEventListener('click', (e) => { if (this.pillDragSuppress) e.stopPropagation(); }, true);
   }
 
   renderTabBody() {
