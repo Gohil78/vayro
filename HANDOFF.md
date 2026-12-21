@@ -4,7 +4,7 @@ Paste this whole file to the next engineer / AI.
 
 ## Context
 - Repo: https://github.com/Gohil78/vayro (public). Commit as `Gohil78 <355988507+Gohil78@users.noreply.github.com>`.
-- Working branch: `feature/update-check` (from `main` @ 0095c44, 1.0.5 merged via PR #4). Merge to `main` with a PR once CI is green.
+- Branches: work on a new `feature/**` branch from `main` (1.0.6 merged via PR #5 @ 52ac967). Merge to `main` with a PR once CI is green.
 - Web app at the repo root (`index.html`, `css/app.css`, `js/*.js`), served by GitHub Pages: https://gohil78.github.io/vayro/
 - Android app: `app_flutter/` (Flutter 3.50.3, `material_ui` package instead of flutter/material). UI in `lib/ui/`, state in `lib/data/vayro_app.dart`, calls in `lib/calls/`.
 - Supabase project ref `etgfticjyybdmqpduwif`. SQL must be idempotent and also appended to `supabase/vayro-setup.sql`.
@@ -31,5 +31,6 @@ See the "Progress log" below (newest last). Anything not marked done there is st
   - In-app update: `lib/data/update_checker.dart` (GitHub API `releases/tags/latest`, version from the release name vs package_info_plus, 6 h throttle cached in app support `update-check.json`, silent offline, download to cache + `OpenFilex` APK installer, browser fallback), `lib/ui/update_card.dart` (banner, card with What's new, Update button, Check for updates), You tab badge, Help → Check for updates, `REQUEST_INSTALL_PACKAGES`. Tests `test/update_test.dart`. Strings in app_gu/app_hi.
   - Web: "New version available — Reload" bar on `controllerchange` (only when a previous SW controlled the page), `reg.update()` on tab focus + every 30 min; sw.js `hush-v3.2.0`, install fetches with `cache: 'reload'`.
   - CI: release body from CHANGELOG.md; warning when the version has no CHANGELOG section; CHANGELOG.md in trigger paths.
-  - Next: CI green → PR → merge → confirm release `latest` = "Vayro Android 1.0.6" with vayro.apk. Phones on ≤1.0.5 must install 1.0.6 by hand once (they have no update checker). Then the PARITY.md "Still different" list.
+  - Done: CI green (analyze, 59 tests, signed APK), PR #5 merged, main run 50843154074 published release `latest` = "Vayro Android 1.0.6" (build 100026) with vayro.apk and the CHANGELOG notes. Pages serves sw.js hush-v3.2.0. The earlier 1.0.5 main run (50825902554, attempt 2) also succeeded.
+  - Next: phones on ≤1.0.5 install 1.0.6 by hand once (no update checker before 1.0.6); test on a real phone: bubbles, calls (two accounts, app ⇄ web), Update button (installer prompt). Then the PARITY.md "Still different" list (big files >50 MB p2p, call foreground service, Accept/Decline on the ring notification, Official row in chat list, offline bar, sign out & wipe).
 
