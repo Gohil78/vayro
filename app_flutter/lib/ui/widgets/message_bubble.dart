@@ -56,6 +56,7 @@ class MessageBubble extends StatelessWidget {
     final p = m.payload ?? const {};
     final text = (p['t'] as String?) ?? '';
     final children = <Widget>[];
+    Widget? textWidget; // the message text, joined with the time below
 
     if (showSender) {
       final hue = hueOf(m.senderId).toDouble();
@@ -94,22 +95,35 @@ class MessageBubble extends StatelessWidget {
       if (text.isNotEmpty) {
         final t = text.trim();
         final jumbo = t.runes.isNotEmpty && t.runes.length <= 3 && t.runes.every((r) => r >= 0x2190 && r != 0x3000);
-        children.add(Padding(
+        textWidget = Padding(
           padding: const EdgeInsets.only(top: 2),
           child: Text(text, style: TextStyle(color: fg, fontSize: jumbo ? 40 : 16, height: 1.3)),
-        ));
+        );
       }
     }
 
-    children.add(Align(
-      alignment: Alignment.centerRight,
+    final meta = Padding(
+      padding: const EdgeInsets.only(top: 4),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
         if (starred && !m.deleted) Padding(padding: const EdgeInsets.only(right: 3), child: Icon(Icons.star_rounded, size: 12, color: muted)),
         if (m.row['edited_at'] != null && !m.deleted) Text('${t('edited')}  ', style: TextStyle(fontSize: 11, color: muted)),
         Text(fmtTime(m.createdAt), style: TextStyle(fontSize: 11, color: muted)),
         if (mine && m.row['deleted_at'] == null) ...[const SizedBox(width: 3), Ticks(_tick, color: muted, size: 15)],
       ]),
-    ));
+    );
+    if (textWidget != null && m.media == null) {
+      // WhatsApp style: a short message keeps the time on the same line, and
+      // the bubble is only as wide as its text.
+      children.add(Wrap(
+        alignment: WrapAlignment.end,
+        crossAxisAlignment: WrapCrossAlignment.end,
+        spacing: 8,
+        children: [textWidget, meta],
+      ));
+    } else {
+      if (textWidget != null) children.add(textWidget);
+      children.add(Align(alignment: Alignment.centerRight, child: meta));
+    }
     if (m.failed) {
       children.add(Text((m.row['_error'] as String?) ?? t('Not sent. Tap and hold to retry.'), style: TextStyle(fontSize: 12, color: vc.danger)));
     }
@@ -137,7 +151,9 @@ class MessageBubble extends StatelessWidget {
                 ),
                 border: mine ? null : Border.all(color: vc.stroke),
               ),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: children),
+              child: m.media == null
+                  ? IntrinsicWidth(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: children))
+                  : Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: children),
             ),
           ),
         )),
