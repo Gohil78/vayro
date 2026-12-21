@@ -27,6 +27,8 @@ function applyTheme(t) {
   return mode;
 }
 applyTheme();
+// "Automatic" (no saved choice): follow the phone / computer, like the app's System theme.
+try { matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => { if (!localStorage.getItem(THEME_KEY)) applyTheme(); }); } catch {}
 
 // ------------------------------------------------------------------ bilingual consent text (DPDP)
 export const CONSENT = {
@@ -1381,6 +1383,7 @@ class App {
       h('button', { class: 'set-profile', type: 'button', onclick: () => { close(); this.renderProfileEdit(); } }, avatar(this.myName(), this.avatarUrl(p), 72),
         h('div', null, h('h3', null, p.display_name || p.username), h('p', { class: 'muted' }, '@' + p.username), h('p', { class: 'small' }, p.about || ''))),
       item('user', t('Edit profile'), () => { close(); this.renderProfileEdit(); }),
+      this.me.email ? item('key', t('Change password'), () => this.changePassword()) : null,
       item('star', t('Starred messages'), () => { close(); this.showStarred(); }),
       item('archive', t('Archived chats'), () => { close(); this.showTab('chats'); this.showArchived = true; this.renderChatList(); }),
       h('h4', { class: 'set-h' }, t('Privacy')),
@@ -1389,7 +1392,7 @@ class App {
       h('h4', { class: 'set-h' }, t('Notifications')),
       notifBtn,
       h('h4', { class: 'set-h' }, t('Appearance')),
-      item(document.documentElement.dataset.theme === 'light' ? 'sun' : 'moon', t('Theme'), (e) => { const tm = this.toggleTheme(); e.currentTarget.querySelector('small').textContent = tm === 'light' ? t('Light') : t('Dark'); }, h('small', null, document.documentElement.dataset.theme === 'light' ? t('Light') : t('Dark'))),
+      item(document.documentElement.dataset.theme === 'light' ? 'sun' : 'moon', t('Theme'), (e) => this.pickTheme(e.currentTarget), h('small', null, this.themeLabel())),
       item('globe', t('Language'), () => this.pickLanguage(), h('small', null, langName)),
       h('h4', { class: 'set-h' }, t('Storage & security')),
       h('div', { class: 'set-item static' }, icon('shield', 20), h('span', null, t('This device’s key')), fpEl),
@@ -1400,8 +1403,89 @@ class App {
       h('a', { class: 'set-item', href: 'privacy.html', target: '_blank', rel: 'noopener' }, icon('lock', 20), h('span', null, t('Privacy policy & grievance'))),
       item('trash', t('Delete my account and all data'), () => { close(); this.deleteAccount(); }, null, 'danger'),
       item('logout', t('Sign out'), () => { close(); this.signOut(); }),
+      h('h4', { class: 'set-h' }, t('More')),
+      item('heart', t('Invite a friend'), () => this.inviteFriend()),
+      item('download', t('Get the Android app'), () => window.open('download.html', '_blank', 'noopener')),
+      this.ygSection(),
       h('p', { class: 'small muted center' }, `${CONFIG.APP_NAME} · ${t('no ads, no trackers')} · ${t('Grievance')}: ${CONFIG.GRIEVANCE_EMAIL}`));
     return wrap;
+  }
+
+  themeLabel() {
+    const saved = localStorage.getItem(THEME_KEY);
+    return !saved ? t('Automatic') : saved === 'light' ? t('Light') : t('Dark');
+  }
+
+  /** Automatic (follow the device) / Light / Dark, like the app. */
+  pickTheme(anchor) {
+    const set = (v) => {
+      if (v === 'auto') { localStorage.removeItem(THEME_KEY); applyTheme(); }
+      else localStorage.setItem(THEME_KEY, applyTheme(v));
+      haptic();
+      const small = anchor?.querySelector('small'); if (small) small.textContent = this.themeLabel();
+    };
+    const cur = localStorage.getItem(THEME_KEY) || 'auto';
+    popMenu([
+      [cur === 'auto' ? 'check' : 'auto', t('Automatic'), () => set('auto')],
+      [cur === 'light' ? 'check' : 'sun', t('Light'), () => set('light')],
+      [cur === 'dark' ? 'check' : 'moon', t('Dark'), () => set('dark')],
+    ], { anchor, header: h('div', { class: 'menu-head' }, t('Theme')) });
+  }
+
+  /** Change the account password. The current one is checked with a separate,
+   *  throw-away sign-in (this session is not touched), then updateUser. */
+  changePassword() {
+    const cur = h('input', { class: 'field', type: 'password', autocomplete: 'current-password', placeholder: t('Current password') });
+    const a = h('input', { class: 'field', type: 'password', autocomplete: 'new-password', placeholder: t('New password (at least 8 characters)') });
+    const b = h('input', { class: 'field', type: 'password', autocomplete: 'new-password', placeholder: t('Repeat it') });
+    const msg = h('p', { class: 'auth-msg', role: 'alert' });
+    const save = h('button', { class: 'btn primary', type: 'button', onclick: async () => {
+      msg.textContent = '';
+      if (!cur.value) { msg.textContent = t('Enter your current password.'); return; }
+      if (a.value.length < 8) { msg.textContent = t('Use at least 8 characters for your password.'); return; }
+      if (a.value !== b.value) { msg.textContent = t('The two entries do not match.'); return; }
+      if (a.value === cur.value) { msg.textContent = t('The new password must be different from the current one.'); return; }
+      save.disabled = true;
+      try {
+        const { createClient } = await import(CONFIG.SUPABASE_JS_URL);
+        const check = createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'vayro-password-check' } });
+        const { error: e1 } = await check.auth.signInWithPassword({ email: this.me.email, password: cur.value });
+        check.auth.signOut({ scope: 'local' }).catch(() => {});
+        if (e1) { msg.textContent = /invalid|credential/i.test(e1.message) ? t('The current password is wrong.') : e1.message; return; }
+        const { error: e2 } = await this.sb.auth.updateUser({ password: a.value });
+        if (e2) { msg.textContent = /reauthentication/i.test(e2.message) ? t('The server asks for an email confirmation before changing the password. Turn off “Secure password change” in Supabase → Authentication, or change it on the website.') : e2.message; return; }
+        s.close(); toast(t('Password changed'));
+      } catch (e) { msg.textContent = isNetworkError(e) ? t('No connection. Try again.') : (e.message || String(e)); }
+      finally { save.disabled = false; }
+    } }, t('Save'));
+    const s = sheet(h('div', { class: 'dialog' }, h('div', { class: 'shield-hero' }, icon('key', 34)), h('h3', null, t('Change password')),
+      cur, a, b, msg, h('div', { class: 'row-end' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => s.close() }, t('Cancel')), save)));
+    cur.focus();
+  }
+
+  async inviteFriend() {
+    const url = new URL('download.html', location.href).href;
+    const text = t('Let’s chat on {app}: private, end-to-end encrypted chat. Get it here: {url}', { app: CONFIG.APP_NAME, url });
+    try {
+      if (navigator.share) { await navigator.share({ title: CONFIG.APP_NAME, text }); return; }
+      await navigator.clipboard.writeText(text); toast(t('Copied'));
+    } catch (e) { if (e?.name !== 'AbortError') toast(text, 6000); }
+  }
+
+  /** "Also from YG": the same list as the app's You tab (table yg_apps, managed in admin.html). */
+  ygSection() {
+    const box = h('div', { class: 'yg', hidden: true });
+    const icons = { pdf: 'file', print: 'file', scan: 'camera', web: 'globe', tools: 'settings', chat: 'chat', photo: 'image', video: 'video', music: 'music', shop: 'apps', money: 'apps' };
+    this.sb.from('yg_apps').select('name,url,icon,logo_url,sort').eq('enabled', true).order('sort').order('created_at').then(({ data, error }) => {
+      const list = (error ? [] : data || []).filter((a) => a.name && /^https?:\/\//.test(a.url || ''));
+      if (!list.length) return;
+      box.replaceChildren(h('h4', { class: 'set-h' }, t('Also from {name}', { name: 'YG' })),
+        h('div', { class: 'yg-row' }, list.map((a) => h('a', { class: 'yg-app', href: a.url, target: '_blank', rel: 'noopener' },
+          h('span', { class: 'yg-ic' }, a.logo_url && /^https:\/\//.test(a.logo_url) ? h('img', { src: a.logo_url, alt: '', loading: 'lazy', onerror: (e) => e.currentTarget.replaceWith(icon(icons[a.icon] || 'apps', 24)) }) : icon(icons[a.icon] || 'apps', 24)),
+          h('span', { class: 'yg-name' }, a.name)))));
+      box.hidden = false;
+    }, () => {});
+    return box;
   }
 
   pickLanguage() {
