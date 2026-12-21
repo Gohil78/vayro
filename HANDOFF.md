@@ -20,3 +20,6 @@ See the "Progress log" below (newest last). Anything not marked done there is st
 
 ## Progress log
 - 2026-12-21: audit written (PARITY.md).
+- 2026-12-21: App calls shipped in code: `lib/calls/call_manager.dart` (signalling over `inbox:<uid>` via Realtime REST broadcast, same shapes as js/calls.js, re-offer 4 s, 45 s timeout, `call_pings` insert, call log in secure storage `vayro.calls.<uid>`), `lib/calls/call_screen.dart` (overlay above all routes via MaterialApp.builder). Ringing from push: `Notifier.showIncomingCall` (channel `call_ring`, full-screen intent, insistent). Chat: call buttons, search (`lib/ui/chat_search.dart`), starred per chat, hide, safety number, emoji button, jump-to-latest, e2e pill, key-change notice, tap quote to jump, links. Profile: voice/video. Calls tab: log + missed badge. You → Account: download my data, delete account. Chats header: camera shortcut. Version 1.0.5; CI release title now read from pubspec.
+- 2026-12-21: Web: change password, invite a friend, Get the Android app, Also from YG (yg_apps), Automatic theme. sw.js cache bumped to hush-v3.1.0.
+- Next: get CI green on feature/parity-calls (analyze/test/build), open PR → merge → confirm release `latest` asset `vayro.apk` updated. Then real-phone tests (see PARITY.md).
