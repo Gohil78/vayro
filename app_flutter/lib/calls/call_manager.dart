@@ -115,6 +115,14 @@ class CallManager extends ChangeNotifier {
               final m = p is Map ? p.cast<String, dynamic>() : msg;
               _onSignal(m).catchError((Object e) => debugPrint('call signal: $e'));
             })
+        // Big files phone-to-phone use the same inbox (website: js/p2p.js, event 'ft').
+        .onBroadcast(
+            event: 'ft',
+            callback: (msg) {
+              final p = msg['payload'];
+              final m = p is Map ? p.cast<String, dynamic>() : msg;
+              app.p2p.onSignal(m).catchError((Object e) => debugPrint('ft signal: $e'));
+            })
         .subscribe();
     await _loadLog();
   }
@@ -139,7 +147,10 @@ class CallManager extends ChangeNotifier {
   // ------------------------------------------------------------ signalling
   /// Broadcast to someone's inbox over Realtime's REST endpoint (like
   /// sendTo() on the website: no need to join their channel).
-  Future<void> _send(String to, Map<String, dynamic> msg, {bool retried = false}) async {
+  /// Send any inbox event (used by the phone-to-phone file transfer, 'ft').
+  Future<void> signal(String to, String event, Map<String, dynamic> msg) => _send(to, msg, event: event);
+
+  Future<void> _send(String to, Map<String, dynamic> msg, {bool retried = false, String event = 'call'}) async {
     final token = app.sb.auth.currentSession?.accessToken;
     final res = await http
         .post(
@@ -153,7 +164,7 @@ class CallManager extends ChangeNotifier {
             'messages': [
               {
                 'topic': 'inbox:$to',
-                'event': 'call',
+                'event': event,
                 'payload': {...msg, 'from': app.uid},
                 'private': VayroConfig.privateChannels,
               },
@@ -165,7 +176,7 @@ class CallManager extends ChangeNotifier {
       try {
         await SessionSync.ensureFresh(app.sb.auth, margin: const Duration(hours: 2));
       } catch (_) {}
-      return _send(to, msg, retried: true);
+      return _send(to, msg, retried: true, event: event);
     }
     if (res.statusCode >= 300) debugPrint('call send ${res.statusCode}: ${res.body}');
   }

@@ -9,6 +9,7 @@ import 'package:provider/provider.dart';
 
 import '../calls/call_screen.dart';
 import '../crypto/e2e.dart' as e2e;
+import '../data/group_rules.dart';
 import '../data/models.dart';
 import '../data/vayro_app.dart';
 import '../i18n/i18n.dart';
@@ -293,7 +294,9 @@ class _NetPhoto extends StatelessWidget {
       );
 }
 
-/// Group info: members (port of showMembers on the web).
+/// Group info like WhatsApp: members with Admin badges, and (when the
+/// server has the 2026-12-22 SQL) Add members for admins, tap a member for
+/// Message / View / Make group admin / Dismiss as admin / Remove, and Exit group.
 class GroupInfoScreen extends StatefulWidget {
   const GroupInfoScreen({super.key, required this.chat});
   final ChatSummary chat;
@@ -303,15 +306,146 @@ class GroupInfoScreen extends StatefulWidget {
 
 class _GroupInfoScreenState extends State<GroupInfoScreen> {
   List<Member>? _members;
+  GroupMeta? _meta;
+  bool _busy = false;
 
   @override
   void initState() {
     super.initState();
-    context.read<VayroApp>().members(widget.chat.id, fresh: true).then((m) {
-      if (mounted) setState(() => _members = m);
-    }, onError: (_) {
-      if (mounted) setState(() => _members = []);
-    });
+    _load();
+  }
+
+  Future<void> _load() async {
+    final app = context.read<VayroApp>();
+    try {
+      final m = await app.members(widget.chat.id, fresh: true);
+      final meta = await app.groupMeta(widget.chat.id);
+      if (!mounted) return;
+      setState(() {
+        _meta = meta;
+        _members = meta == null ? m : _sorted(m, meta, app.uid);
+      });
+    } catch (_) {
+      if (mounted) setState(() => _members ??= []);
+    }
+  }
+
+  /// Me first, then admins, then everyone else by name (WhatsApp order).
+  List<Member> _sorted(List<Member> ms, GroupMeta meta, String me) {
+    final app = context.read<VayroApp>();
+    int rank(Member m) => m.uid == me ? 0 : (meta.adminOf(m.uid) ? 1 : 2);
+    return [...ms]..sort((a, b) {
+        final r = rank(a).compareTo(rank(b));
+        return r != 0 ? r : app.nameOf(a.uid).toLowerCase().compareTo(app.nameOf(b.uid).toLowerCase());
+      });
+  }
+
+  bool _isAdmin(Member m) => _meta?.adminOf(m.uid) ?? m.role == 'admin';
+
+  Future<void> _run(Future<String?> Function() job, {String? done}) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    final err = await job();
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (err != null) {
+      toast(context, err);
+    } else if (done != null) {
+      toast(context, done);
+    }
+    await _load();
+  }
+
+  Future<void> _add() async {
+    final app = context.read<VayroApp>();
+    final have = {for (final m in _members ?? const <Member>[]) m.uid};
+    final options = app.contacts().where((id) => !have.contains(id) && !app.isBlocked(id)).toList();
+    await app.ensureProfiles(options);
+    if (!mounted) return;
+    if (options.isEmpty) {
+      toast(context, t('Everyone you chat with is already in this group'));
+      return;
+    }
+    final picked = <String>{};
+    final ok = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      builder: (c) => StatefulBuilder(
+        builder: (c, set) => SafeArea(
+          child: SizedBox(
+            height: MediaQuery.sizeOf(c).height * .7,
+            child: Column(children: [
+              ListTile(
+                title: Text(t('Add members'), style: const TextStyle(fontWeight: FontWeight.w600)),
+                trailing: FilledButton(onPressed: picked.isEmpty ? null : () => Navigator.pop(c, true), child: Text(t('Add'))),
+              ),
+              Expanded(
+                child: ListView(children: [
+                  for (final id in options)
+                    CheckboxListTile(
+                      value: picked.contains(id),
+                      onChanged: (v) => set(() => v == true ? picked.add(id) : picked.remove(id)),
+                      secondary: Avatar(name: app.nameOf(id), url: app.avatarUrl(app.profiles[id]), id: id, size: 40),
+                      title: Text(app.nameOf(id)),
+                    ),
+                ]),
+              ),
+            ]),
+          ),
+        ),
+      ),
+    );
+    if (ok == true && picked.isNotEmpty) await _run(() => app.groupAdd(widget.chat.id, picked.toList()), done: t('Added'));
+  }
+
+  Future<void> _memberMenu(Member m) async {
+    final app = context.read<VayroApp>();
+    final meta = _meta;
+    final rules = meta == null ? null : GroupRules(meta, app.uid);
+    final name = app.nameOf(m.uid);
+    final choice = await actionSheet<String>(context, [
+      SheetAction('msg', Icons.chat_bubble_outline_rounded, t('Message {name}', {'name': name})),
+      SheetAction('view', Icons.person_outline_rounded, t('View {name}', {'name': name})),
+      if (rules?.canMakeAdmin(m.uid) == true) SheetAction('admin', Icons.admin_panel_settings_outlined, t('Make group admin')),
+      if (rules?.canDismiss(m.uid) == true) SheetAction('unadmin', Icons.remove_moderator_outlined, t('Dismiss as admin')),
+      if (rules?.canRemove(m.uid) == true) SheetAction('remove', Icons.person_remove_outlined, t('Remove {name}', {'name': name}), danger: true),
+    ]);
+    if (!mounted || choice == null) return;
+    switch (choice) {
+      case 'msg':
+        try {
+          final cid = await app.startDirectChat(m.uid);
+          if (!mounted) return;
+          Navigator.of(context).popUntil((r) => r.isFirst);
+          app.pendingOpen.value = cid;
+        } catch (e) {
+          if (mounted) toast(context, '$e');
+        }
+      case 'view':
+        await openUserProfile(context, m.uid);
+      case 'admin':
+        await _run(() => app.groupSetAdmin(widget.chat.id, m.uid, true));
+      case 'unadmin':
+        await _run(() => app.groupSetAdmin(widget.chat.id, m.uid, false));
+      case 'remove':
+        final ok = await confirm(context, title: t('Remove {name} from the group?', {'name': name}), text: '', ok: t('Remove'), danger: true);
+        if (ok) await _run(() => app.groupRemove(widget.chat.id, m.uid));
+    }
+  }
+
+  Future<void> _leave() async {
+    final app = context.read<VayroApp>();
+    final ok = await confirm(context, title: t('Exit group?'), text: t('Everyone in the group will see that you left.'), ok: t('Exit'), danger: true);
+    if (!ok || !mounted) return;
+    setState(() => _busy = true);
+    final err = await app.groupLeave(widget.chat.id);
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (err != null) {
+      toast(context, err);
+      return;
+    }
+    Navigator.of(context).popUntil((r) => r.isFirst);
   }
 
   @override
@@ -320,22 +454,39 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
     final vc = context.vc;
     final c = widget.chat;
     final ms = _members;
+    final meta = _meta;
     return Scaffold(
-      appBar: AppBar(),
+      appBar: AppBar(bottom: _busy ? const PreferredSize(preferredSize: Size.fromHeight(2), child: LinearProgressIndicator(minHeight: 2)) : null),
       body: ListView(children: [
         Center(child: Avatar(name: app.chatName(c), id: c.id, group: true, size: 104)),
         const SizedBox(height: 12),
         Text(app.chatName(c), textAlign: TextAlign.center, style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w600)),
-        Text(t('{n} members', {'n': ms?.length ?? c.memberCount}), textAlign: TextAlign.center, style: TextStyle(color: vc.muted)),
+        Text('${t('Group')} · ${t('{n} members', {'n': ms?.length ?? c.memberCount})}', textAlign: TextAlign.center, style: TextStyle(color: vc.muted)),
         const SizedBox(height: 12),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+          child: Text(t('{n} members', {'n': ms?.length ?? c.memberCount}), style: TextStyle(color: vc.muted, fontWeight: FontWeight.w600)),
+        ),
+        if (meta?.isAdmin == true)
+          ListTile(
+            leading: CircleAvatar(backgroundColor: const Color(0xFF25D366), child: const Icon(Icons.person_add_alt_1_rounded, color: Colors.white)),
+            title: Text(t('Add members')),
+            onTap: _busy ? null : _add,
+          ),
         if (ms == null) const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator())),
         for (final m in ms ?? const <Member>[])
           ListTile(
             leading: Avatar(name: app.nameOf(m.uid), url: app.avatarUrl(m.profile), id: m.uid, size: 40),
             title: Text(m.uid == app.uid ? t('You') : app.nameOf(m.uid)),
             subtitle: m.profile?.about?.isNotEmpty == true ? Text(m.profile!.about!, maxLines: 1, overflow: TextOverflow.ellipsis) : null,
-            trailing: m.role == 'admin' ? Text(t('Admin'), style: TextStyle(color: vc.muted, fontSize: 12)) : null,
-            onTap: m.uid == app.uid ? null : () => openUserProfile(context, m.uid),
+            trailing: _isAdmin(m)
+                ? Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(color: const Color(0x2625D366), borderRadius: BorderRadius.circular(6)),
+                    child: Text(t('Group admin'), style: const TextStyle(color: Color(0xFF1FAF55), fontSize: 11.5, fontWeight: FontWeight.w600)),
+                  )
+                : null,
+            onTap: m.uid == app.uid || _busy ? null : () => _memberMenu(m),
           ),
         const Divider(),
         ListTile(
@@ -348,6 +499,13 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
           title: Text(t('Clear chat'), style: TextStyle(color: vc.danger)),
           onTap: () => clearFlow(context, c.id),
         ),
+        if (meta != null)
+          ListTile(
+            leading: Icon(Icons.logout_rounded, color: vc.danger),
+            title: Text(t('Exit group'), style: TextStyle(color: vc.danger)),
+            onTap: _busy ? null : _leave,
+          ),
+        const SizedBox(height: 24),
       ]),
     );
   }

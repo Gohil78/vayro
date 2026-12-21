@@ -600,6 +600,27 @@ class ChatController extends ChangeNotifier {
     await app.send(chat.id, m, blob: data, changed: changed);
   }
 
+  /// A file over 50 MB: goes phone-to-phone (1:1 chats), like the website.
+  Future<void> sendBig({required String name, required String path, required int size, String caption = ''}) async {
+    final peer = chat.peerId;
+    if (chat.isGroup || peer == null) throw const FileTooBig();
+    await app.p2p.send(
+      chatId: chat.id,
+      peerId: peer,
+      path: path,
+      name: name,
+      size: size,
+      mime: mimeOf(name),
+      caption: caption,
+      sendMessage: (payload) async {
+        final m = app.newLocalMessage(chat.id, 'doc', payload);
+        _addLocal(m);
+        await app.send(chat.id, m, changed: changed);
+        return m.id;
+      },
+    );
+  }
+
   void _addLocal(ChatMessage m) {
     _byId[m.id] = m;
     msgs.add(m);

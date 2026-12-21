@@ -75,6 +75,7 @@ Future<void> main() async {
     providers: [
       ChangeNotifierProvider.value(value: app),
       ChangeNotifierProvider.value(value: app.calls),
+      ChangeNotifierProvider.value(value: app.status),
       ChangeNotifierProvider.value(value: theme),
       ChangeNotifierProvider.value(value: I18n.lang),
       ChangeNotifierProvider.value(value: UpdateChecker.instance),

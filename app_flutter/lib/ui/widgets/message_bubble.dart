@@ -1,10 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -12,6 +14,8 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../config.dart';
 import '../../data/media_store.dart';
 import '../../data/models.dart';
+import '../../data/p2p.dart';
+import '../../data/p2p_protocol.dart';
 import '../../data/vayro_app.dart';
 import '../../i18n/i18n.dart';
 import '../../util/format.dart';
@@ -31,6 +35,7 @@ class MessageBubble extends StatelessWidget {
     this.starred = false,
     this.onReactions,
     this.onQuoteTap,
+    this.onFailedTap,
   });
 
   final ChatMessage m;
@@ -44,6 +49,9 @@ class MessageBubble extends StatelessWidget {
 
   /// Tap on the quoted reply: scroll to the original message.
   final VoidCallback? onQuoteTap;
+
+  /// Tap on a message that failed to send (red ⓘ): Resend / Delete.
+  final VoidCallback? onFailedTap;
 
   Tick get _tick {
     if (m.failed) return Tick.failed;
@@ -106,11 +114,14 @@ class MessageBubble extends StatelessWidget {
       }
     }
 
+    // A photo without caption: no padding, the time sits on the photo (WhatsApp).
+    final mediaOnly = notice == null && m.kind == 'image' && !m.isP2p && m.media != null && text.isEmpty && p['rq'] == null && p['fw'] != true && !showSender;
+    final metaFg = mediaOnly ? Colors.white : muted;
     final meta = Row(mainAxisSize: MainAxisSize.min, children: [
-      if (starred && !m.deleted) Padding(padding: const EdgeInsets.only(right: 3), child: Icon(Icons.star_rounded, size: 12, color: muted)),
-      if (m.row['edited_at'] != null && !m.deleted) Text('${t('edited')}  ', style: TextStyle(fontSize: 11, color: muted)),
-      Text(fmtTime(m.createdAt), style: TextStyle(fontSize: 11, color: muted)),
-      if (mine && m.row['deleted_at'] == null) ...[const SizedBox(width: 3), Ticks(_tick, color: muted, size: 15)],
+      if (starred && !m.deleted) Padding(padding: const EdgeInsets.only(right: 3), child: Icon(Icons.star_rounded, size: 12, color: metaFg)),
+      if (m.row['edited_at'] != null && !m.deleted) Text('${t('edited')}  ', style: TextStyle(fontSize: 11, color: metaFg)),
+      Text(fmtTime(m.createdAt), style: TextStyle(fontSize: 11, color: metaFg)),
+      if (mine && m.row['deleted_at'] == null) ...[const SizedBox(width: 3), Ticks(_tick, color: metaFg, size: 15)],
     ]);
     final textStyle = TextStyle(color: fg, fontSize: 16, height: 1.3);
     if (notice != null) {
@@ -129,6 +140,23 @@ class MessageBubble extends StatelessWidget {
       // An invisible copy of the time ends the text, so the text keeps room
       // for it; the visible time is drawn over that room.
       children.add(InlineMeta(meta: meta, child: (spacer) => _Linkified(text: text, style: textStyle, trailing: spacer)));
+    } else if (mediaOnly) {
+      // children ends with the photo: lay the time over its bottom-right corner.
+      final photo = children.removeLast();
+      children.add(Stack(children: [
+        photo,
+        Positioned(
+          right: 8,
+          bottom: 10,
+          child: IgnorePointer(
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              decoration: BoxDecoration(color: const Color(0x73000000), borderRadius: BorderRadius.circular(999)),
+              child: meta,
+            ),
+          ),
+        ),
+      ]));
     } else {
       if (text.isNotEmpty) {
         children.add(Padding(
@@ -139,7 +167,10 @@ class MessageBubble extends StatelessWidget {
       children.add(Align(alignment: Alignment.centerRight, child: Padding(padding: const EdgeInsets.only(top: 4), child: meta)));
     }
     if (m.failed) {
-      children.add(Text((m.row['_error'] as String?) ?? t('Not sent. Tap and hold to retry.'), style: TextStyle(fontSize: 12, color: vc.danger)));
+      children.add(Padding(
+        padding: mediaOnly ? const EdgeInsets.fromLTRB(6, 4, 6, 2) : EdgeInsets.zero,
+        child: Text(t('Not sent. Tap to resend.'), style: TextStyle(fontSize: 12, color: vc.danger)),
+      ));
     }
 
     final r = const Radius.circular(18);
@@ -150,11 +181,14 @@ class MessageBubble extends StatelessWidget {
         alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
         child: _withReactions(context, GestureDetector(
           onLongPress: onLongPress,
-          onTap: m.failed ? () => m.retry?.call() : null,
+          onTap: m.failed ? (onFailedTap ?? () => m.retry?.call()) : null,
           child: ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .8),
+            constraints: BoxConstraints(
+                maxWidth: m.kind == 'image' && m.media != null && !m.isP2p && notice == null
+                    ? imageBubbleSize(MediaQuery.sizeOf(context), 1, 1).width + (mediaOnly ? 6 : 20)
+                    : MediaQuery.sizeOf(context).width * .8),
             child: Container(
-              padding: const EdgeInsets.fromLTRB(10, 7, 10, 5),
+              padding: mediaOnly ? const EdgeInsets.all(3) : const EdgeInsets.fromLTRB(10, 7, 10, 5),
               decoration: BoxDecoration(
                 color: bg,
                 borderRadius: BorderRadius.only(
@@ -277,12 +311,11 @@ class _MediaViewState extends State<_MediaView> {
   Widget _image(BuildContext context) {
     final w = (meta['w'] as num?)?.toDouble() ?? 4;
     final h = (meta['h'] as num?)?.toDouble() ?? 3;
-    final ratio = (w / h).clamp(.5, 2.0);
     Widget content;
     if (m.localPath != null) {
       content = GestureDetector(
         onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => _PhotoView(path: m.localPath!))),
-        child: Image.file(File(m.localPath!), fit: BoxFit.cover),
+        child: Image.file(File(m.localPath!), fit: BoxFit.cover, cacheWidth: 900, gaplessPlayback: true),
       );
     } else {
       final th = _thumb(meta['th']);
@@ -294,11 +327,12 @@ class _MediaViewState extends State<_MediaView> {
         Center(child: _roundButton()),
       ]);
     }
+    final box = imageBubbleSize(MediaQuery.sizeOf(context), w, h);
     return Padding(
       padding: const EdgeInsets.only(bottom: 4),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(12),
-        child: SizedBox(width: 260, child: AspectRatio(aspectRatio: ratio, child: content)),
+        borderRadius: BorderRadius.circular(14),
+        child: SizedBox(width: box.width, height: box.height, child: content),
       ),
     );
   }
@@ -365,41 +399,7 @@ class _MediaViewState extends State<_MediaView> {
     );
   }
 
-  /// A big file the website sends phone-to-phone (WebRTC). Not in the app yet.
-  Widget _p2p(BuildContext context) {
-    final name = (meta['name'] as String?) ?? 'File';
-    final size = meta['size'] as num?;
-    final mine = m.senderId == context.read<VayroApp>().uid;
-    return Container(
-      width: 260,
-      margin: const EdgeInsets.only(bottom: 4),
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(color: widget.fg.withValues(alpha: .07), borderRadius: BorderRadius.circular(12)),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          Icon(Icons.cloud_off_rounded, color: widget.fg, size: 28),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(name, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: widget.fg, fontWeight: FontWeight.w500)),
-              Text('${fmtSize(size)} · sent phone-to-phone', style: TextStyle(color: widget.muted, fontSize: 12)),
-            ]),
-          ),
-        ]),
-        const SizedBox(height: 8),
-        Text(mine ? 'Big files are sent from the website.' : 'Open on the website to receive. Big files (over ${VayroConfig.maxUploadMb} MB) aren’t in this app version yet.',
-            style: TextStyle(color: widget.muted, fontSize: 12)),
-        if (!mine)
-          Align(
-            alignment: Alignment.centerRight,
-            child: TextButton(
-              onPressed: () => launchUrl(Uri.parse(VayroConfig.websiteUrl), mode: LaunchMode.externalApplication),
-              child: const Text('Open website'),
-            ),
-          ),
-      ]),
-    );
-  }
+  Widget _p2p(BuildContext context) => P2pFileView(m: m, fg: widget.fg, muted: widget.muted);
 
   static Uint8List? _thumb(Object? th) {
     if (th is! String || !th.startsWith('data:')) return null;
@@ -409,6 +409,130 @@ class _MediaViewState extends State<_MediaView> {
       return base64.decode(th.substring(i + 1));
     } catch (_) {
       return null;
+    }
+  }
+}
+
+/// Size of a photo in a chat bubble, like WhatsApp / the website: about 66 %
+/// of the screen width (at most 330), height from the photo's shape, between
+/// 120 and the smaller of 360 / 45 % of the screen height (taller photos are
+/// cropped in the middle, very wide ones get a shorter box).
+Size imageBubbleSize(Size screen, double w, double h) {
+  final maxW = math.min(screen.width * .66, 330.0);
+  final maxH = math.min(360.0, screen.height * .45);
+  final ratio = (w > 0 && h > 0) ? w / h : 4 / 3;
+  final width = maxW;
+  final double height = (width / ratio).clamp(120.0, math.max(120.0, maxH)).toDouble();
+  return Size(width, height);
+}
+
+/// A big file sent phone-to-phone (WebRTC data channel, js/p2p.js protocol):
+/// status, progress and speed, pause / resume / cancel, Open when received,
+/// Select file when the sender's phone lost it.
+class P2pFileView extends StatelessWidget {
+  const P2pFileView({super.key, required this.m, required this.fg, required this.muted});
+  final ChatMessage m;
+  final Color fg;
+  final Color muted;
+
+  @override
+  Widget build(BuildContext context) {
+    final app = context.read<VayroApp>();
+    return ListenableBuilder(
+      listenable: app.p2p,
+      builder: (context, _) {
+        final meta = m.media!;
+        final rec = app.p2p.note(m.row, m.payload);
+        final name = rec?.name ?? (meta['name'] as String?) ?? 'File';
+        final size = rec?.size ?? (meta['size'] as num?)?.toInt() ?? 0;
+        final mine = m.senderId == app.uid;
+        final who = app.nameOf(rec?.peer ?? (mine ? null : m.senderId));
+        final pct = ((rec?.fraction ?? 0) * 100).floor();
+        final speed = rec == null ? 0.0 : app.p2p.speedOf(rec.id);
+        final status = rec == null
+            ? (mine ? t('Sent') : t('Waiting for {name}…', {'name': who}))
+            : rec.paused
+                ? (rec.pausedBy == 'peer' ? t('Paused by {name}', {'name': who}) : t('Paused'))
+                : switch (rec.status) {
+                    'waiting' => rec.sending
+                        ? t('Waiting for {name} to come online', {'name': who})
+                        : rec.note == 'nofile'
+                            ? t('Waiting for the sender to select the file again')
+                            : t('Waiting for {name}…', {'name': who}),
+                    'connecting' => t('Connecting…'),
+                    'active' => '$pct%${speed > 0 ? ' · ${fmtSize(speed)}/s' : ''}',
+                    'needfile' => t('Select the file again to continue'),
+                    'done' => rec.sending ? t('Sent') : t('Received'),
+                    'canceled' => t('Cancelled'),
+                    'error' => t('Failed: {e}', {'e': rec.note ?? ''}),
+                    _ => '',
+                  };
+        final live = rec != null && !rec.finished;
+        final ext = name.contains('.') ? name.split('.').last.toUpperCase() : '';
+        Widget btn(IconData ic, String label, VoidCallback fn) => IconButton(
+              tooltip: label,
+              visualDensity: VisualDensity.compact,
+              icon: Icon(ic, color: fg, size: 20),
+              onPressed: fn,
+            );
+        return Container(
+          width: 270,
+          margin: const EdgeInsets.only(bottom: 4),
+          padding: const EdgeInsets.fromLTRB(10, 8, 4, 8),
+          decoration: BoxDecoration(color: fg.withValues(alpha: .07), borderRadius: BorderRadius.circular(12)),
+          child: Row(children: [
+            Container(
+              width: 40,
+              height: 46,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(color: fg.withValues(alpha: .1), borderRadius: BorderRadius.circular(8)),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Icon(Icons.insert_drive_file_outlined, color: fg, size: 22),
+                if (ext.isNotEmpty && ext.length <= 4) Text(ext, style: TextStyle(color: fg, fontSize: 9, fontWeight: FontWeight.w700)),
+              ]),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(name, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: fg, fontWeight: FontWeight.w500)),
+                Text('${fmtSize(size)} · $status', style: TextStyle(color: muted, fontSize: 12)),
+                if (live)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6, right: 6),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(4),
+                      child: LinearProgressIndicator(value: rec.status == 'active' ? rec.fraction : (rec.done > 0 ? rec.fraction : null), minHeight: 4),
+                    ),
+                  ),
+              ]),
+            ),
+            if (rec != null && rec.status == 'done' && !rec.sending && rec.path != null)
+              btn(Icons.open_in_new_rounded, t('Open'), () => OpenFilex.open(rec.path!))
+            else if (live) ...[
+              if (rec.status == 'needfile' && rec.sending)
+                btn(Icons.attach_file_rounded, t('Select file'), () => _pickAgain(context, rec))
+              else if (rec.paused)
+                btn(Icons.play_arrow_rounded, t('Resume'), () => app.p2p.resume(rec))
+              else
+                btn(Icons.pause_rounded, t('Pause'), () => app.p2p.pause(rec)),
+              btn(Icons.close_rounded, t('Cancel'), () => app.p2p.cancel(rec)),
+            ],
+          ]),
+        );
+      },
+    );
+  }
+
+  Future<void> _pickAgain(BuildContext context, P2pRecord rec) async {
+    final files = await FilePicker.pickFiles();
+    if (files.isEmpty || !context.mounted) return;
+    final f = files.first;
+    final size = await f.length() ?? -1;
+    if (!context.mounted) return;
+    final path = size == rec.size && f.name == rec.name ? await localFileOf(f.path, f.name, f.readAsByteStream) : null;
+    if (!context.mounted) return;
+    if (path == null || !context.read<VayroApp>().p2p.fileAgain(rec, path, f.name, size)) {
+      toast(context, t('That is not the same file ({name}, {size})', {'name': rec.name, 'size': fmtSize(rec.size)}));
     }
   }
 }

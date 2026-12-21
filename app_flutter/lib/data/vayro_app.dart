@@ -16,11 +16,14 @@ import '../push/notifier.dart';
 import '../util/format.dart';
 import '../i18n/i18n.dart';
 import 'hidden_lock.dart';
+import 'group_rules.dart';
 import 'local_flags.dart';
 import 'media_store.dart';
 import 'message_crypto.dart';
 import 'models.dart';
+import 'p2p.dart';
 import 'secure_store.dart';
+import 'status_store.dart';
 
 enum AppStage { loading, signedOut, blocked, needsProfile, ready, error }
 
@@ -74,6 +77,12 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Voice and video calls (js/calls.js port), alive while signed in.
   late final CallManager calls = CallManager(this);
+
+  /// Big files phone-to-phone (js/p2p.js port), alive while signed in.
+  late final P2pManager p2p = P2pManager(this);
+
+  /// Status (Updates tab): 24-hour text / photo / video posts of contacts.
+  late final StatusStore status = StatusStore(this);
 
   AppStage stage = AppStage.loading;
   String? error;
@@ -211,6 +220,7 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
     _subscribe();
     _startPresence();
     unawaited(calls.init().catchError((Object e) => debugPrint('calls: $e')));
+    unawaited(p2p.init().catchError((Object e) => debugPrint('p2p: $e')));
     _refreshTimer = Timer.periodic(const Duration(seconds: 60), (_) => _keepSessionFresh());
     stage = AppStage.ready;
     notifyListeners();
@@ -221,7 +231,11 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void _teardown() {
-    if (me != null) calls.destroy();
+    if (me != null) {
+      calls.destroy();
+      p2p.destroy();
+      status.reset();
+    }
     for (final ch in [_db, _prefsCh, _presence]) {
       if (ch != null) sb.removeChannel(ch);
     }
@@ -1238,6 +1252,102 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
     final cid = await sb.rpc('create_group', params: {'p_title': title, 'p_members': memberIds});
     await loadChats();
     return cid as String;
+  }
+
+  /// Group creator / admins from the server, or null when the server doesn't
+  /// have the group admin update (SQL 2026-12-22) yet.
+  Future<GroupMeta?> groupMeta(String chatId) async {
+    try {
+      final r = await sb.rpc('vayro_group_meta', params: {'p_chat': chatId});
+      return r is Map ? GroupMeta.fromJson(r) : null;
+    } catch (e) {
+      debugPrint('group meta: $e');
+      return null;
+    }
+  }
+
+  /// A small encrypted notice in the group ("X added Y", "X left").
+  Future<void> sendGroupNotice(String chatId, Map<String, dynamic> payload) async {
+    final m = newLocalMessage(chatId, 'text', payload);
+    await send(chatId, m, changed: () {});
+    if (m.failed) debugPrint('group notice not sent');
+  }
+
+  String _groupErr(Object e) {
+    final s = e is PostgrestException ? e.message : '$e';
+    if (s.contains('only group admins')) return t('Only group admins can do that');
+    if (s.contains('creator')) return t('The group creator can’t be removed or dismissed');
+    if (s.contains('PGRST202') || s.contains('Could not find the function')) return t('This needs a server update (the owner runs the Supabase SQL).');
+    return s;
+  }
+
+  /// Admins add people. Returns an error to show, or null.
+  Future<String?> groupAdd(String chatId, List<String> ids) async {
+    try {
+      await sb.rpc('vayro_group_add', params: {'p_chat': chatId, 'p_users': ids});
+      _members.remove(chatId);
+      for (final id in ids) {
+        await sendGroupNotice(chatId, GroupSys.payload(GroupSys.added, user: id, fallback: t('{a} added {b}', {'a': profile?.name ?? '', 'b': nameOf(id)})));
+      }
+      await loadChats();
+      return null;
+    } catch (e) {
+      return _groupErr(e);
+    }
+  }
+
+  Future<String?> groupRemove(String chatId, String user) async {
+    try {
+      // Tell the group first, while the removed person can still read it.
+      await sendGroupNotice(chatId, GroupSys.payload(GroupSys.removed, user: user, fallback: t('{a} removed {b}', {'a': profile?.name ?? '', 'b': nameOf(user)})));
+      await sb.rpc('vayro_group_remove', params: {'p_chat': chatId, 'p_user': user});
+      _members.remove(chatId);
+      await loadChats();
+      return null;
+    } catch (e) {
+      return _groupErr(e);
+    }
+  }
+
+  Future<String?> groupSetAdmin(String chatId, String user, bool admin) async {
+    try {
+      await sb.rpc('vayro_group_set_admin', params: {'p_chat': chatId, 'p_user': user, 'p_admin': admin});
+      _members.remove(chatId);
+      await sendGroupNotice(
+          chatId,
+          GroupSys.payload(admin ? GroupSys.admin : GroupSys.unadmin,
+              user: user, fallback: admin ? t('{a} made {b} an admin', {'a': profile?.name ?? '', 'b': nameOf(user)}) : t('{a} dismissed {b} as admin', {'a': profile?.name ?? '', 'b': nameOf(user)})));
+      return null;
+    } catch (e) {
+      return _groupErr(e);
+    }
+  }
+
+  /// Leave a group: "X left" goes to the group first, then the membership ends.
+  Future<String?> groupLeave(String chatId) async {
+    try {
+      await sendGroupNotice(chatId, GroupSys.payload(GroupSys.left, fallback: t('{a} left', {'a': profile?.name ?? ''})));
+      await sb.rpc('vayro_group_leave', params: {'p_chat': chatId});
+      _members.remove(chatId);
+      chats.remove(chatId);
+      notifyListeners();
+      unawaited(loadChats());
+      return null;
+    } catch (e) {
+      return _groupErr(e);
+    }
+  }
+
+  /// Everyone I have a 1:1 chat with, with fresh device keys, plus me
+  /// (the audience of my status).
+  Future<List<Member>> contactMembers() async {
+    final ids = {uid, ...contacts()}.toList();
+    await _loadProfiles(ids, force: true);
+    await crypto!.prefetchKeys(ids.map((id) => profiles[id]?.currentKeyId));
+    return [
+      for (final id in ids)
+        if (!isBlocked(id)) Member(id, null, profiles[id], crypto!.pubs[profiles[id]?.currentKeyId]),
+    ];
   }
 
   /// People I have a 1:1 chat with (who can be added to a group).
