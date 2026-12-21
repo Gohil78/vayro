@@ -11,6 +11,8 @@ import { getClient, configured } from './supa.js';
 import { h, icon, toast, confirmDialog, fmtFull, fmtLastSeen, avatar, debounce } from './util.js';
 
 const root = document.getElementById('admin');
+// Icon names the Android app knows for "Also from YG" (used when there is no logo).
+const YG_ICONS = [['apps', 'Apps'], ['pdf', 'PDF'], ['print', 'Printer'], ['scan', 'Scanner'], ['web', 'Website'], ['tools', 'Tools'], ['chat', 'Chat'], ['photo', 'Photo'], ['video', 'Video'], ['music', 'Music'], ['shop', 'Shop'], ['money', 'Money']];
 const PAGE = 25;
 const THEME_KEY = 'hush.theme';
 function applyTheme(t) {
@@ -44,7 +46,7 @@ class Admin {
     const st = Array.isArray(data) ? data[0] : data;
     if (!st?.is_admin || st.blocked) return this.renderNotAdmin();
     this.renderShell();
-    await Promise.all([this.loadStats(), this.loadUsers(), this.loadAudit(), this.loadBroadcasts()]);
+    await Promise.all([this.loadStats(), this.loadUsers(), this.loadAudit(), this.loadBroadcasts(), this.loadYg()]);
   }
 
   // ------------------------------------------------------------ gates
@@ -88,6 +90,7 @@ class Admin {
     this.selInfo = h('span', { class: 'small muted' });
     this.auditEl = h('div', { class: 'audit audit-log' });
     this.bcListEl = h('div', { class: 'audit bc-list' });
+    this.ygEl = h('div', { class: 'audit yg-list' });
 
     const title = h('input', { class: 'field', maxlength: 80, placeholder: 'Title (e.g. New feature)', 'aria-label': 'Announcement title' });
     const body = h('textarea', { class: 'field', maxlength: 1000, placeholder: 'Message to users (plain text, max 1000 characters)', 'aria-label': 'Announcement message' });
@@ -131,6 +134,7 @@ class Admin {
             h('p', { class: 'small muted', style: { margin: 0 } }, 'Shows as a verified, read-only chat for users. Plain text, one-way.'),
             this.audSeg, title, body, h('div', { class: 'row-end', style: { marginTop: 0 } }, sendBtn),
             h('h3', { class: 'small muted', style: { margin: '4px 0 0' } }, 'Recent announcements'), this.bcListEl),
+          this.ygSection(),
           h('section', { class: 'card glass' }, h('h2', null, icon('chart', 20), 'Activity (14 days)'), this.chartEl),
           h('section', { class: 'card glass' }, h('h2', null, icon('shield', 20), 'Audit log'),
             h('p', { class: 'small muted', style: { margin: 0 } }, 'Every admin action is recorded here and cannot be edited.'), this.auditEl)))));
@@ -253,6 +257,73 @@ class Admin {
     this.bcListEl.replaceChildren(...data.map((b) => h('div', { class: 'audit-row' }, h('b', null, b.title), h('span', null, h('small', { class: 'muted' }, b.audience === 'all' ? 'All users' : 'Selected')),
       h('span', { style: { gridColumn: '1 / -1' } }, b.body.length > 140 ? b.body.slice(0, 137) + '…' : b.body), h('time', null, fmtFull(b.created_at)))));
   }
+  // ------------------------------------------------------------ "Also from YG"
+  // The round app links at the bottom of the You tab in the Android app.
+  // Saved in public.yg_apps; the app reads them every time the You tab opens.
+  ygSection() {
+    const name = h('input', { class: 'field', maxlength: 40, placeholder: 'App name (e.g. PDF Editor)', 'aria-label': 'App name' });
+    const url = h('input', { class: 'field', type: 'url', placeholder: 'https://…', 'aria-label': 'App link' });
+    const logo = h('input', { class: 'field', type: 'url', placeholder: 'Logo image link (optional, square PNG/JPG)', 'aria-label': 'Logo link' });
+    const iconSel = h('select', { class: 'field', 'aria-label': 'Icon' },
+      ...YG_ICONS.map(([k, l]) => h('option', { value: k }, l)));
+    const add = h('button', { class: 'btn primary', type: 'button', onclick: async () => {
+      const n = name.value.trim(), u = url.value.trim(), lg = logo.value.trim();
+      if (!n || !/^https?:\/\//i.test(u)) return toast('Write a name and a full https:// link');
+      if (lg && !/^https?:\/\//i.test(lg)) return toast('Logo must be a full https:// link');
+      const sort = (this.yg?.reduce((m, a) => Math.max(m, a.sort), 0) || 0) + 1;
+      add.disabled = true;
+      const { error } = await this.sb.from('yg_apps').insert({ name: n, url: u, icon: iconSel.value, logo_url: lg || null, sort });
+      add.disabled = false;
+      if (error) return toast(error.message, 4500);
+      name.value = ''; url.value = ''; logo.value = ''; toast('App added');
+      this.loadYg();
+    } }, icon('send', 18), ' Add app');
+    return h('section', { class: 'card glass' },
+      h('h2', null, icon('users', 20), 'Also from YG (app links)'),
+      h('p', { class: 'small muted', style: { margin: 0 } }, 'Round app icons at the bottom of the You tab. Changes show in the app the next time the You tab opens.'),
+      name, url, iconSel, logo, h('div', { class: 'row-end', style: { marginTop: 0 } }, add), this.ygEl);
+  }
+
+  async loadYg() {
+    const { data, error } = await this.sb.from('yg_apps').select('id,name,url,icon,logo_url,sort,enabled').order('sort').order('created_at');
+    if (error) { this.ygEl.replaceChildren(h('p', { class: 'muted small' }, error.message)); return; }
+    this.yg = data || [];
+    if (!this.yg.length) { this.ygEl.replaceChildren(h('p', { class: 'muted small' }, 'No apps yet. The section is hidden in the app.')); return; }
+    const upd = async (id, patch, msg) => {
+      const { error: e } = await this.sb.from('yg_apps').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', id);
+      if (e) return toast(e.message, 4500);
+      if (msg) toast(msg);
+      this.loadYg();
+    };
+    const move = async (i, d) => {
+      const a = this.yg[i], b = this.yg[i + d];
+      if (!a || !b) return;
+      const sa = a.sort === b.sort ? i + 1 : a.sort, sb = a.sort === b.sort ? i + 1 + d : b.sort;
+      await this.sb.from('yg_apps').update({ sort: sb }).eq('id', a.id);
+      await this.sb.from('yg_apps').update({ sort: sa }).eq('id', b.id);
+      this.loadYg();
+    };
+    this.ygEl.replaceChildren(...this.yg.map((a, i) => h('div', { class: 'audit-row' },
+      h('b', null, a.name + (a.enabled ? '' : ' (hidden)')),
+      h('span', null, h('a', { href: a.url, target: '_blank', rel: 'noopener' }, a.url), h('small', { class: 'muted block' }, 'Icon: ' + a.icon + (a.logo_url ? ' · has logo' : ''))),
+      h('span', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } },
+        h('button', { class: 'btn ghost sm', type: 'button', disabled: i === 0, onclick: () => move(i, -1) }, '↑'),
+        h('button', { class: 'btn ghost sm', type: 'button', disabled: i === this.yg.length - 1, onclick: () => move(i, 1) }, '↓'),
+        h('button', { class: 'btn ghost sm', type: 'button', onclick: () => {
+          const n = prompt('App name', a.name); if (n === null) return;
+          const u = prompt('Link (https://…)', a.url); if (u === null) return;
+          if (!n.trim() || !/^https?:\/\//i.test(u.trim())) return toast('Write a name and a full https:// link');
+          upd(a.id, { name: n.trim(), url: u.trim() }, 'Saved');
+        } }, 'Edit'),
+        h('button', { class: 'btn ghost sm', type: 'button', onclick: () => upd(a.id, { enabled: !a.enabled }, a.enabled ? 'Hidden' : 'Shown') }, a.enabled ? 'Hide' : 'Show'),
+        h('button', { class: 'btn ghost sm', type: 'button', onclick: async () => {
+          if (!(await confirmDialog({ title: 'Remove app?', text: `“${a.name}” disappears from the You tab.`, ok: 'Remove' }))) return;
+          const { error: e } = await this.sb.from('yg_apps').delete().eq('id', a.id);
+          if (e) return toast(e.message, 4500);
+          toast('Removed'); this.loadYg();
+        } }, 'Remove')))));
+  }
+
 }
 
 (async () => {

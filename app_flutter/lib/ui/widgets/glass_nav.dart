@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
@@ -16,9 +17,12 @@ class GlassTab {
   final Widget? leading;
 }
 
-/// Floating "liquid glass" tab bar: frosted, translucent, rounded, with a
-/// soft highlight pill under the active tab. Black and off-white only.
-class GlassNavBar extends StatelessWidget {
+/// Floating "liquid glass" tab bar: frosted, translucent, rounded. The glass
+/// selector slides from tab to tab like a drop of liquid: its leading edge
+/// runs ahead, the trailing edge catches up with a soft overshoot, and it
+/// bulges a little while it moves (iOS 26 / WhatsApp style). It can also be
+/// dragged with a finger and snaps to the nearest tab.
+class GlassNavBar extends StatefulWidget {
   const GlassNavBar({super.key, required this.tabs, required this.index, required this.onTap});
   final List<GlassTab> tabs;
   final int index;
@@ -27,11 +31,79 @@ class GlassNavBar extends StatelessWidget {
   static const height = 66.0;
 
   @override
+  State<GlassNavBar> createState() => _GlassNavBarState();
+}
+
+class _GlassNavBarState extends State<GlassNavBar> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 560))..addListener(() => setState(() {}));
+  static const _lead = Interval(0.0, 0.72, curve: Curves.easeOutCubic);
+  static const _trail = Interval(0.12, 1.0, curve: Curves.easeOutBack);
+
+  late double _from = widget.index.toDouble();
+  late double _to = widget.index.toDouble();
+  double? _drag; // selector position (in tabs) while a finger drags it
+  double _l = 0, _r = 1; // current edges, in tabs
+
+  @override
+  void didUpdateWidget(covariant GlassNavBar old) {
+    super.didUpdateWidget(old);
+    if (widget.index != old.index && _drag == null && widget.index.toDouble() != _to) _slideTo(widget.index.toDouble());
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  void _slideTo(double target) {
+    _from = _c.isAnimating || _drag != null ? _l : _to;
+    _to = target;
+    _c.forward(from: 0);
+  }
+
+  void _edges() {
+    final last = (widget.tabs.length - 1).toDouble();
+    if (_drag != null) {
+      _l = _drag!.clamp(0, last).toDouble();
+      _r = _l + 1;
+      return;
+    }
+    final t = _c.isAnimating ? _c.value : 1.0;
+    final d = _to - _from;
+    if (d >= 0) {
+      _r = _from + 1 + d * _lead.transform(t);
+      _l = _from + d * _trail.transform(t);
+    } else {
+      _l = _from + d * _lead.transform(t);
+      _r = _from + 1 + d * _trail.transform(t);
+    }
+    if (_r - _l < .62) {
+      final m = (_l + _r) / 2;
+      _l = m - .31;
+      _r = m + .31;
+    }
+  }
+
+  void _tap(int i) {
+    HapticFeedback.selectionClick();
+    widget.onTap(i);
+  }
+
+  @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final vc = context.vc;
     final ink = Theme.of(context).colorScheme.onSurface;
     final bottom = MediaQuery.paddingOf(context).bottom;
+    final n = widget.tabs.length;
+    _edges();
+    final moving = _drag != null || _c.isAnimating;
+    final bulge = _drag != null ? 1.0 : (_c.isAnimating ? math.sin(math.pi * _c.value) : 0.0);
+    // Which tab the selector is over right now (label turns dark under it).
+    final over = ((_l + _r) / 2 - .5).round().clamp(0, n - 1);
+    final active = moving ? over : widget.index;
+
     return Padding(
       padding: EdgeInsets.fromLTRB(14, 0, 14, bottom > 0 ? bottom : 12),
       child: ClipRRect(
@@ -39,7 +111,7 @@ class GlassNavBar extends StatelessWidget {
         child: BackdropFilter(
           filter: ui.ImageFilter.blur(sigmaX: 26, sigmaY: 26),
           child: Container(
-            height: height,
+            height: GlassNavBar.height,
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(32),
               gradient: LinearGradient(
@@ -52,26 +124,85 @@ class GlassNavBar extends StatelessWidget {
               border: Border.all(color: dark ? const Color(0x24FFFFFF) : const Color(0x14000000)),
               boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: dark ? .5 : .12), blurRadius: 24, offset: const Offset(0, 8))],
             ),
-            child: Row(children: [
-              for (var i = 0; i < tabs.length; i++)
-                Expanded(
-                  child: _TabButton(
-                    tab: tabs[i],
-                    active: i == index,
-                    ink: ink,
-                    muted: vc.muted,
-                    pill: dark ? const Color(0x1FFFFFFF) : const Color(0x12000000),
-                    badgeBg: vc.badge,
-                    badgeInk: vc.badgeInk,
-                    onTap: () {
-                      HapticFeedback.selectionClick();
-                      onTap(i);
-                    },
+            child: LayoutBuilder(builder: (context, box) {
+              final tw = box.maxWidth / n;
+              return GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onHorizontalDragStart: (d) {
+                  _c.stop();
+                  setState(() => _drag = (d.localPosition.dx / tw - .5).clamp(0, n - 1).toDouble());
+                  HapticFeedback.selectionClick();
+                },
+                onHorizontalDragUpdate: (d) => setState(() => _drag = (_drag! + d.delta.dx / tw).clamp(-.15, n - .85).toDouble()),
+                onHorizontalDragEnd: (_) {
+                  final target = _drag!.round().clamp(0, n - 1);
+                  _from = _drag!;
+                  _drag = null;
+                  _to = target.toDouble();
+                  _c.forward(from: 0);
+                  if (target != widget.index) _tap(target);
+                },
+                child: Stack(children: [
+                  // The liquid glass selector.
+                  Positioned(
+                    left: _l * tw + 4,
+                    width: math.max(0, (_r - _l) * tw - 8),
+                    top: 6,
+                    bottom: 6,
+                    child: Transform.scale(
+                      scaleX: 1 + .04 * bulge,
+                      scaleY: 1 + .10 * bulge,
+                      child: _GlassDrop(dark: dark, lifted: bulge),
+                    ),
                   ),
-                ),
-            ]),
+                  Row(children: [
+                    for (var i = 0; i < n; i++)
+                      Expanded(
+                        child: _TabButton(
+                          tab: widget.tabs[i],
+                          active: i == active,
+                          ink: ink,
+                          muted: vc.muted,
+                          pill: Colors.transparent,
+                          badgeBg: vc.badge,
+                          badgeInk: vc.badgeInk,
+                          onTap: () => _tap(i),
+                        ),
+                      ),
+                  ]),
+                ]),
+              );
+            }),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// The selector itself: a clear glass capsule with a bright rim on top and a
+/// soft shadow, a little brighter while it is moving.
+class _GlassDrop extends StatelessWidget {
+  const _GlassDrop({required this.dark, required this.lifted});
+  final bool dark;
+  final double lifted;
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(26),
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: dark
+              ? [Color.lerp(const Color(0x30FFFFFF), const Color(0x44FFFFFF), lifted)!, const Color(0x14FFFFFF)]
+              : [Color.lerp(const Color(0x14000000), const Color(0x0A000000), lifted)!, Color.lerp(const Color(0x10000000), const Color(0x08000000), lifted)!],
+        ),
+        border: Border.all(color: dark ? const Color(0x33FFFFFF) : Color.lerp(const Color(0x0D000000), const Color(0xCCFFFFFF), lifted)!, width: 1),
+        boxShadow: [
+          BoxShadow(color: Colors.black.withValues(alpha: (dark ? .35 : .08) + .08 * lifted), blurRadius: 10 + 8 * lifted, offset: Offset(0, 2 + 2 * lifted)),
+        ],
       ),
     );
   }

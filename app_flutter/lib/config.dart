@@ -33,15 +33,12 @@ class VayroConfig {
   //   logoUrl: optional https:// link to a square logo image (PNG/JPG)
   // Remove every entry (leave `[]`) to hide the whole section.
   // ------------------------------------------------------------------
+  // These show until the list from the admin panel (table yg_apps) loads,
+  // and when the phone is offline. Add / edit / hide apps in admin.html.
   static const alsoFromYg = <YgApp>[
-    // PLACEHOLDER: replace with the real app name and link.
-    YgApp(name: 'YG App 1', url: 'https://github.com/Gohil78', icon: Icons.apps_rounded),
-    // PLACEHOLDER: replace with the real app name and link.
-    YgApp(name: 'YG App 2', url: 'https://github.com/Gohil78', icon: Icons.document_scanner_outlined),
-    // PLACEHOLDER: replace with the real app name and link.
-    YgApp(name: 'YG App 3', url: 'https://github.com/Gohil78', icon: Icons.handyman_outlined),
-    // PLACEHOLDER: replace with the real app name and link.
-    YgApp(name: 'YG App 4', url: 'https://github.com/Gohil78', icon: Icons.public_rounded),
+    YgApp(name: 'PDF Editor', url: 'https://smarttools.freedev.app', icon: Icons.picture_as_pdf_outlined),
+    YgApp(name: 'Easy Print', url: 'https://easyprint.freedev.app', icon: Icons.print_outlined),
+    YgApp(name: 'Scan Pro', url: 'https://scanpro.freedev.app', icon: Icons.document_scanner_outlined),
   ];
 }
 
@@ -52,4 +49,34 @@ class YgApp {
   final String url;
   final IconData icon;
   final String? logoUrl;
+
+  /// Icon keys the admin panel offers (js/admin.js YG_ICONS).
+  static const icons = <String, IconData>{
+    'apps': Icons.apps_rounded,
+    'pdf': Icons.picture_as_pdf_outlined,
+    'print': Icons.print_outlined,
+    'scan': Icons.document_scanner_outlined,
+    'web': Icons.public_rounded,
+    'tools': Icons.handyman_outlined,
+    'chat': Icons.chat_bubble_outline_rounded,
+    'photo': Icons.photo_outlined,
+    'video': Icons.videocam_outlined,
+    'music': Icons.music_note_outlined,
+    'shop': Icons.storefront_outlined,
+    'money': Icons.payments_outlined,
+  };
+
+  /// One row of public.yg_apps.
+  static YgApp? fromRow(Map<String, dynamic> r) {
+    final name = (r['name'] as String?)?.trim() ?? '';
+    final url = (r['url'] as String?)?.trim() ?? '';
+    if (name.isEmpty || !url.startsWith('http')) return null;
+    final logo = (r['logo_url'] as String?)?.trim();
+    return YgApp(
+      name: name,
+      url: url,
+      icon: icons[r['icon']] ?? Icons.apps_rounded,
+      logoUrl: (logo == null || logo.isEmpty) ? null : logo,
+    );
+  }
 }
