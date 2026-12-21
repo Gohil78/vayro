@@ -12,6 +12,17 @@ class VayroConfig {
   /// Realtime Authorization (private channels), as PRIVATE_CHANNELS in config.js.
   static const privateChannels = true;
 
+  /// WebRTC servers for calls, the same as ICE_SERVERS / TURN in config.js.
+  /// Public Google STUN works on most networks; fill [turn] (urls, username,
+  /// credential) for mobile networks that block direct peer-to-peer media.
+  static const stun = ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'];
+  static const turn = <String, String>{'urls': '', 'username': '', 'credential': ''};
+
+  static List<Map<String, dynamic>> get iceServers => [
+        {'urls': stun},
+        if ((turn['urls'] ?? '').isNotEmpty) {'urls': turn['urls'], 'username': turn['username'], 'credential': turn['credential']},
+      ];
+
   static const maxUploadMb = 50; // Supabase free plan limit per file
   static const maxUploadBytes = maxUploadMb * 1024 * 1024;
   static const autoDownloadBytes = 5 * 1024 * 1024;

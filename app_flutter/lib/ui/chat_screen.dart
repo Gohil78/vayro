@@ -1,9 +1,13 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../calls/call_screen.dart';
 import '../config.dart';
 import '../data/chat_controller.dart';
 import '../data/models.dart';
@@ -11,8 +15,10 @@ import '../data/vayro_app.dart';
 import '../i18n/i18n.dart';
 import '../util/format.dart';
 import 'chat_actions.dart';
+import 'chat_search.dart';
 import 'pick_chats_screen.dart';
 import 'profile_screen.dart';
+import 'settings_screen.dart';
 import 'theme.dart';
 import 'widgets/common.dart';
 import 'widgets/emoji_data.dart';
@@ -36,6 +42,12 @@ class _ChatScreenState extends State<ChatScreen> {
   final _focus = FocusNode();
   bool _recording = false;
   bool _closing = false;
+  bool _showJump = false;
+
+  /// Message briefly highlighted after a jump (search, quoted reply).
+  String? _flash;
+  final Map<String, GlobalKey> _keys = {};
+  GlobalKey _keyFor(String id) => _keys.putIfAbsent(id, () => GlobalKey());
 
   @override
   void initState() {
@@ -44,6 +56,8 @@ class _ChatScreenState extends State<ChatScreen> {
     _c = ChatController(_app, widget.chat)..open();
     _scroll.addListener(() {
       if (_scroll.position.pixels > _scroll.position.maxScrollExtent - 400) _c.loadOlder();
+      final jump = _scroll.position.pixels > 600;
+      if (jump != _showJump) setState(() => _showJump = jump);
     });
     _input.addListener(() => setState(() {}));
     _focus.addListener(() {
@@ -150,6 +164,54 @@ class _ChatScreenState extends State<ChatScreen> {
         ),
       );
     }
+  }
+
+  /// Scroll to a message (loads older pages until it is there), then flash it.
+  Future<void> _jumpTo(String? id) async {
+    if (id == null) return;
+    for (var i = 0; i < 80 && _c.byId(id) == null && _c.hasMore && mounted; i++) {
+      if (_c.loadingOlder) {
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+        continue;
+      }
+      await _c.loadOlder();
+    }
+    if (!mounted) return;
+    if (_c.byId(id) == null) {
+      toast(context, t('No messages found'));
+      return;
+    }
+    setState(() => _flash = id);
+    for (var i = 0; i < 80 && mounted; i++) {
+      await WidgetsBinding.instance.endOfFrame;
+      final ctx = _keys[id]?.currentContext;
+      if (ctx != null && ctx.mounted) {
+        await Scrollable.ensureVisible(ctx, alignment: .5, duration: const Duration(milliseconds: 250));
+        break;
+      }
+      if (!_scroll.hasClients) break;
+      final pos = _scroll.position;
+      _scroll.jumpTo(math.min(pos.pixels + 500, pos.maxScrollExtent));
+    }
+    Timer(const Duration(milliseconds: 1600), () {
+      if (mounted && _flash == id) setState(() => _flash = null);
+    });
+  }
+
+  Future<void> _search() async {
+    final id = await Navigator.of(context).push<String>(MaterialPageRoute(builder: (_) => ChatSearchScreen(controller: _c)));
+    if (id != null && mounted) await _jumpTo(id);
+  }
+
+  Future<void> _emoji() async {
+    final e = await _pickEmoji();
+    if (e == null || !mounted) return;
+    final v = _input.value;
+    final sel = v.selection.isValid ? v.selection : TextSelection.collapsed(offset: v.text.length);
+    final text = v.text.replaceRange(sel.start, sel.end, e);
+    _input.value = TextEditingValue(text: text, selection: TextSelection.collapsed(offset: sel.start + e.length));
+    _c.draftChanged(text);
+    HapticFeedback.selectionClick();
   }
 
   // ------------------------------------------------------------ message menu
@@ -378,11 +440,28 @@ class _ChatScreenState extends State<ChatScreen> {
               ]),
             ),
             actions: [
+              if (!c.chat.isGroup && c.chat.peerId != null && !c.peerBlocked) ...[
+                IconButton(tooltip: t('Video call'), icon: const Icon(Icons.videocam_outlined), onPressed: () => startCall(context, c.chat.peerId!, video: true)),
+                IconButton(tooltip: t('Voice call'), icon: const Icon(Icons.call_outlined), onPressed: () => startCall(context, c.chat.peerId!, video: false)),
+              ],
               PopupMenuButton<String>(
                 onSelected: (v) async {
                   switch (v) {
                     case 'info':
                       await openProfile(context, c.chat, fromChat: true);
+                    case 'search':
+                      await _search();
+                    case 'starred':
+                      await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => StarredScreen(chatId: c.chat.id)));
+                    case 'safety':
+                      await showSafetyNumber(context, c.chat.peerId!);
+                    case 'hide':
+                      if (app.prefOf(c.chat.id).hidden) {
+                        await app.hideChat(c.chat.id, false);
+                        if (context.mounted) toast(context, t('Chat is visible again'));
+                      } else if (await hideFlow(context, c.chat.id) && context.mounted) {
+                        Navigator.of(context).maybePop();
+                      }
                     case 'mute':
                       await muteFlow(context, c.chat.id);
                     case 'clear':
@@ -395,8 +474,12 @@ class _ChatScreenState extends State<ChatScreen> {
                   }
                 },
                 itemBuilder: (_) => [
-                  PopupMenuItem(value: 'info', child: Text(c.chat.isGroup ? t('Group info') : t('View profile'))),
+                  PopupMenuItem(value: 'info', child: Text(c.chat.isGroup ? t('Group info') : t('View contact'))),
+                  PopupMenuItem(value: 'search', child: Text(t('Search'))),
                   PopupMenuItem(value: 'mute', child: Text(app.prefOf(c.chat.id).muted ? t('Unmute') : t('Mute'))),
+                  PopupMenuItem(value: 'starred', child: Text(t('Starred messages'))),
+                  if (!c.chat.isGroup) PopupMenuItem(value: 'safety', child: Text(t('Encryption & safety number'))),
+                  PopupMenuItem(value: 'hide', child: Text(app.prefOf(c.chat.id).hidden ? t('Unhide chat') : t('Hide chat'))),
                   PopupMenuItem(value: 'clear', child: Text(t('Clear chat'))),
                   if (!c.chat.isGroup) PopupMenuItem(value: 'block', child: Text(c.peerBlocked ? t('Unblock') : t('Block'))),
                 ],
@@ -406,36 +489,65 @@ class _ChatScreenState extends State<ChatScreen> {
           body: SafeArea(
             top: false,
             child: Column(children: [
+              if (c.notice != null) _noticeBar(c),
               Expanded(
-                child: c.loading
-                    ? const Center(child: CircularProgressIndicator())
-                    : c.loadError != null && c.msgs.isEmpty
-                        ? Center(child: Text(t('Could not load messages.'), style: TextStyle(color: vc.muted)))
-                        : ListView.builder(
-                            controller: _scroll,
-                            reverse: true,
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                            itemCount: items.length + extra + (c.loadingOlder ? 1 : 0),
-                            itemBuilder: (_, i) {
-                              if (hasDraft && i == 0) return _DraftBubble(text: c.draft!);
-                              final j = i - extra;
-                              if (j >= items.length) return const Padding(padding: EdgeInsets.all(12), child: Center(child: CircularProgressIndicator(strokeWidth: 2)));
-                              final it = items[items.length - 1 - j];
-                              if (it is DateTime) return _DaySep(day: it);
-                              final (m, start) = it as (ChatMessage, bool);
-                              return MessageBubble(
-                                key: ValueKey(m.id),
-                                m: m,
-                                mine: m.senderId == app.uid,
-                                groupStart: start,
-                                showSender: c.chat.isGroup && m.senderId != app.uid && start,
-                                memberCount: c.chat.memberCount,
-                                starred: c.starred(m),
-                                onLongPress: () => _menu(m),
-                                onReactions: () => _reactionInfo(m),
-                              );
-                            },
-                          ),
+                child: Stack(children: [
+                  Positioned.fill(
+                    child: c.loading
+                        ? const Center(child: CircularProgressIndicator())
+                        : c.loadError != null && c.msgs.isEmpty
+                            ? Center(child: Text(t('Could not load messages.'), style: TextStyle(color: vc.muted)))
+                            : ListView.builder(
+                                controller: _scroll,
+                                reverse: true,
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                                itemCount: items.length + extra + (c.loadingOlder ? 1 : 0) + (c.hasMore ? 0 : 1),
+                                itemBuilder: (_, i) {
+                                  if (hasDraft && i == 0) return _DraftBubble(text: c.draft!);
+                                  final j = i - extra;
+                                  if (j >= items.length) {
+                                    if (c.loadingOlder) return const Padding(padding: EdgeInsets.all(12), child: Center(child: CircularProgressIndicator(strokeWidth: 2)));
+                                    return const _E2ePill();
+                                  }
+                                  final it = items[items.length - 1 - j];
+                                  if (it is DateTime) return _DaySep(day: it);
+                                  final (m, start) = it as (ChatMessage, bool);
+                                  final flash = _flash == m.id;
+                                  return AnimatedContainer(
+                                    key: _keyFor(m.id),
+                                    duration: const Duration(milliseconds: 300),
+                                    decoration: BoxDecoration(color: flash ? vc.read.withValues(alpha: .18) : Colors.transparent, borderRadius: BorderRadius.circular(12)),
+                                    child: MessageBubble(
+                                      m: m,
+                                      mine: m.senderId == app.uid,
+                                      groupStart: start,
+                                      showSender: c.chat.isGroup && m.senderId != app.uid && start,
+                                      memberCount: c.chat.memberCount,
+                                      starred: c.starred(m),
+                                      onLongPress: () => _menu(m),
+                                      onReactions: () => _reactionInfo(m),
+                                      onQuoteTap: m.row['reply_to'] == null ? null : () => _jumpTo(m.row['reply_to'] as String?),
+                                    ),
+                                  );
+                                },
+                              ),
+                  ),
+                  if (_showJump)
+                    Positioned(
+                      right: 12,
+                      bottom: 12,
+                      child: Material(
+                        color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                        shape: const CircleBorder(),
+                        elevation: 3,
+                        child: InkWell(
+                          customBorder: const CircleBorder(),
+                          onTap: () => _scroll.animateTo(0, duration: const Duration(milliseconds: 300), curve: Curves.easeOut),
+                          child: const Padding(padding: EdgeInsets.all(10), child: Icon(Icons.keyboard_double_arrow_down_rounded)),
+                        ),
+                      ),
+                    ),
+                ]),
               ),
               if (c.peerBlocked)
                 _blockedBar(c)
@@ -469,6 +581,23 @@ class _ChatScreenState extends State<ChatScreen> {
     }
     return out;
   }
+
+  Widget _noticeBar(ChatController c) => Container(
+        margin: const EdgeInsets.fromLTRB(8, 4, 8, 0),
+        padding: const EdgeInsets.fromLTRB(12, 6, 4, 6),
+        decoration: BoxDecoration(color: Theme.of(context).colorScheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(14)),
+        child: Row(children: [
+          const Icon(Icons.shield_outlined, size: 18),
+          const SizedBox(width: 8),
+          Expanded(
+            child: GestureDetector(
+              onTap: c.chat.isGroup || c.chat.peerId == null ? null : () => showSafetyNumber(context, c.chat.peerId!),
+              child: Text(c.notice!, style: const TextStyle(fontSize: 13)),
+            ),
+          ),
+          IconButton(tooltip: t('Dismiss'), icon: const Icon(Icons.close_rounded, size: 20), onPressed: c.dismissNotice),
+        ]),
+      );
 
   Widget _blockedBar(ChatController c) => InkWell(
         onTap: () => blockFlow(context, c.chat.peerId!),
@@ -539,6 +668,7 @@ class _ChatScreenState extends State<ChatScreen> {
             decoration: InputDecoration(
               hintText: t('Message'),
               isDense: true,
+              prefixIcon: IconButton(tooltip: t('Emoji'), icon: const Icon(Icons.emoji_emotions_outlined), onPressed: _emoji),
               border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none),
             ),
           ),
@@ -578,6 +708,27 @@ class _DraftBubble extends StatelessWidget {
           decoration: BoxDecoration(color: vc.them, borderRadius: BorderRadius.circular(18), border: Border.all(color: vc.stroke)),
           child: Text(text, style: TextStyle(color: vc.themText, fontSize: 16, fontStyle: FontStyle.italic, height: 1.3)),
         ),
+      ),
+    );
+  }
+}
+
+/// "Messages and calls are end-to-end encrypted" at the top of the chat.
+class _E2ePill extends StatelessWidget {
+  const _E2ePill();
+  @override
+  Widget build(BuildContext context) {
+    final vc = context.vc;
+    return Center(
+      child: Container(
+        margin: const EdgeInsets.fromLTRB(24, 8, 24, 10),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        decoration: BoxDecoration(color: Theme.of(context).colorScheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(12)),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(Icons.lock_rounded, size: 13, color: vc.muted),
+          const SizedBox(width: 6),
+          Flexible(child: Text(t('Messages and calls are end-to-end encrypted. Tap the name for the safety number.'), textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: vc.muted))),
+        ]),
       ),
     );
   }

@@ -2,6 +2,7 @@
 // Used by the app and by the background push isolate.
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
@@ -15,6 +16,9 @@ import '../data/secure_store.dart';
 const chMessages = 'messages';
 const chCalls = 'calls';
 const chFiles = 'files';
+
+/// Ringing incoming calls: ringtone sound, repeats until answered (FLAG_INSISTENT).
+const chRing = 'call_ring';
 
 /// Title/body for one decrypted message.
 class NotifText {
@@ -74,7 +78,49 @@ class Notifier {
     await a?.createNotificationChannel(const AndroidNotificationChannel(chMessages, 'Messages', description: 'New messages', importance: Importance.high));
     await a?.createNotificationChannel(const AndroidNotificationChannel(chCalls, 'Calls', description: 'Incoming voice and video calls', importance: Importance.max));
     await a?.createNotificationChannel(const AndroidNotificationChannel(chFiles, 'Files', description: 'Someone is trying to send you a file', importance: Importance.high));
+    await a?.createNotificationChannel(const AndroidNotificationChannel(
+      chRing,
+      'Incoming calls',
+      description: 'Rings for incoming voice and video calls',
+      importance: Importance.max,
+      sound: UriAndroidNotificationSound('content://settings/system/ringtone'),
+      audioAttributesUsage: AudioAttributesUsage.notificationRingtone,
+    ));
     _inited = true;
+  }
+
+  static final int _ringId = idFor('vayro-call-ring');
+
+  /// Ring for an incoming call (app closed or in the background): a
+  /// full-screen, insistent call notification. Tapping it opens Vayro, where
+  /// the caller's repeated offer brings up the call screen.
+  static Future<void> showIncomingCall({required String chatId, required String title, required String body}) async {
+    await init();
+    final details = NotificationDetails(
+      android: AndroidNotificationDetails(
+        chRing,
+        'Incoming calls',
+        importance: Importance.max,
+        priority: Priority.max,
+        category: AndroidNotificationCategory.call,
+        fullScreenIntent: true,
+        ongoing: true,
+        autoCancel: true,
+        timeoutAfter: 45000,
+        visibility: NotificationVisibility.public,
+        sound: const UriAndroidNotificationSound('content://settings/system/ringtone'),
+        audioAttributesUsage: AudioAttributesUsage.notificationRingtone,
+        additionalFlags: Int32List.fromList([4]), // FLAG_INSISTENT: keep ringing
+      ),
+      iOS: const DarwinNotificationDetails(interruptionLevel: InterruptionLevel.timeSensitive),
+    );
+    await plugin.show(id: _ringId, title: title, body: body, notificationDetails: details, payload: 'call:$chatId');
+  }
+
+  static Future<void> cancelIncomingCall() async {
+    try {
+      await plugin.cancel(id: _ringId);
+    } catch (_) {}
   }
 
   /// The chat to open if the app was started by tapping a notification.

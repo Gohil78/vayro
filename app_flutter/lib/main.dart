@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'calls/call_screen.dart';
 import 'config.dart';
 import 'data/secure_store.dart';
 import 'data/vayro_app.dart';
@@ -42,9 +43,14 @@ Future<void> main() async {
   final launch = await Notifier.launchChat();
   if (launch != null) app.pendingOpen.value = launch;
   if (Firebase.apps.isNotEmpty) {
-    // Foreground: realtime already shows messages live; only calls need a heads-up.
+    // Foreground: realtime already shows messages live, and an incoming call
+    // arrives on the call screen through the realtime inbox. Only ring from
+    // the push when no call screen came up within a few seconds.
     FirebaseMessaging.onMessage.listen((m) {
-      if (m.data['type'] == 'call') unawaited(handlePushData(m.data));
+      if (m.data['type'] != 'call') return;
+      Future.delayed(const Duration(seconds: 4), () {
+        if (app.calls.call == null && app.calls.ended == null) unawaited(handlePushData(m.data));
+      });
     });
     // Tapping a notification that Android showed itself (the push's own
     // "notification" part) opens that chat too.
@@ -67,6 +73,7 @@ Future<void> main() async {
   runApp(MultiProvider(
     providers: [
       ChangeNotifierProvider.value(value: app),
+      ChangeNotifierProvider.value(value: app.calls),
       ChangeNotifierProvider.value(value: theme),
       ChangeNotifierProvider.value(value: I18n.lang),
     ],
@@ -96,6 +103,8 @@ class VayroRoot extends StatelessWidget {
       theme: vayroLight,
       darkTheme: vayroDark,
       themeMode: mode,
+      // The call screen sits above every page, so a call can ring anywhere.
+      builder: (context, child) => Stack(fit: StackFit.expand, children: [child ?? const SizedBox.shrink(), const Positioned.fill(child: CallOverlay())]),
       home: const _Gate(),
     );
   }

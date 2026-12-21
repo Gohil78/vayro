@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
 
+import '../calls/call_manager.dart';
 import '../config.dart';
 import '../crypto/e2e.dart' as e2e;
 import '../push/notifier.dart';
@@ -70,6 +71,9 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
   VayroApp(this.sb);
 
   final SupabaseClient sb;
+
+  /// Voice and video calls (js/calls.js port), alive while signed in.
+  late final CallManager calls = CallManager(this);
 
   AppStage stage = AppStage.loading;
   String? error;
@@ -206,6 +210,7 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
     unawaited(loadAnnouncements());
     _subscribe();
     _startPresence();
+    unawaited(calls.init().catchError((Object e) => debugPrint('calls: $e')));
     _refreshTimer = Timer.periodic(const Duration(seconds: 60), (_) => _keepSessionFresh());
     stage = AppStage.ready;
     notifyListeners();
@@ -216,6 +221,7 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void _teardown() {
+    if (me != null) calls.destroy();
     for (final ch in [_db, _prefsCh, _presence]) {
       if (ch != null) sb.removeChannel(ch);
     }
@@ -536,6 +542,24 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
         profiles[id] = profiles[id]?.merge(p) ?? Profile(p);
       }
     }
+  }
+
+  /// Cached profile, else loaded (null when RLS hides it: not a contact).
+  Future<Profile?> profileOf(String id) async {
+    if (!profiles.containsKey(id)) {
+      try {
+        await _loadProfiles([id]);
+      } catch (_) {}
+    }
+    return profiles[id];
+  }
+
+  /// Load names / photos for ids we do not know yet (call log).
+  Future<void> ensureProfiles(Iterable<String> ids) async {
+    try {
+      await _loadProfiles(ids);
+      notifyListeners();
+    } catch (_) {}
   }
 
   Future<Profile?> refreshProfile(String id) async {

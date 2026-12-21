@@ -66,5 +66,8 @@
  "Photos and files you opened are removed from this phone. Files still on the server can be downloaded again.": "તમે ખોલેલા ફોટા અને ફાઇલો આ ફોનમાંથી દૂર થશે. સર્વર પર હજી હોય તે ફાઇલો ફરી ડાઉનલોડ કરી શકાય છે.",
  "Clear": "સાફ કરો",
  "Files up to {mb} MB can be sent. Files up to {auto} MB download automatically.": "{mb} MB સુધીની ફાઇલો મોકલી શકાય છે. {auto} MB સુધીની ફાઇલો આપમેળે ડાઉનલોડ થાય છે.",
- "{app} works on one device at a time.": "{app} એક સમયે એક જ ડિવાઇસ પર ચાલે છે."
+ "{app} works on one device at a time.": "{app} એક સમયે એક જ ડિવાઇસ પર ચાલે છે.",
+ "Clear call log": "કૉલ લૉગ સાફ કરો",
+ "Clear call log?": "કૉલ લૉગ સાફ કરવો છે?",
+ "For files over 50 MB (sent phone to phone), use the website for now.": "50 MBથી મોટી ફાઇલો (ફોનથી ફોન) માટે હમણાં વેબસાઇટ વાપરો."
 }

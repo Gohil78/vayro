@@ -706,6 +706,6 @@ class HelpScreen extends StatelessWidget {
           YouItem(icon: Icons.public_rounded, label: t('Open Vayro on the website'), external: true, onTap: (c) => _openUrl(c, VayroConfig.websiteUrl)),
           YouItem(icon: Icons.privacy_tip_outlined, label: t('Privacy policy & grievance'), external: true, onTap: (c) => _openUrl(c, VayroConfig.privacyUrl)),
         ]),
-        _note(context, t('For calls, big files and other features not in the app yet')),
+        _note(context, t('For files over 50 MB (sent phone to phone), use the website for now.')),
       ]);
 }

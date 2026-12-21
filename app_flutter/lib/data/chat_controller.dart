@@ -9,6 +9,7 @@ import '../crypto/e2e.dart' as e2e;
 import '../i18n/i18n.dart';
 import '../util/format.dart';
 import 'media_prep.dart';
+import 'secure_store.dart';
 import 'models.dart';
 import 'vayro_app.dart';
 
@@ -69,6 +70,7 @@ class ChatController extends ChangeNotifier {
     _sub = app.events.listen(_onEvent);
     _joinRealtime();
     await _loadInitial();
+    unawaited(_checkKeyChange());
     unawaited(app.markRead(chat.id));
     _poll = Timer.periodic(const Duration(seconds: 3), (_) {
       _pollTick++;
@@ -126,6 +128,71 @@ class ChatController extends ChangeNotifier {
 
   void changed() {
     if (_alive) notifyListeners();
+  }
+
+  ChatMessage? byId(String id) => _byId[id];
+
+  /// Shield notice under the header (website checkKeyChange): the contact has
+  /// no key yet, or their security code changed since this phone last saw it.
+  String? notice;
+
+  void dismissNotice() {
+    notice = null;
+    changed();
+  }
+
+  Future<void> _checkKeyChange() async {
+    if (chat.isGroup || chat.peerId == null) return;
+    final peer = chat.peerId!;
+    final p = app.profiles[peer];
+    final name = app.nameOf(peer);
+    final kid = p?.currentKeyId;
+    if (kid == null) {
+      notice = t('{name} hasn’t set up encryption on any device yet. Messages can be sent once they open {app}.', {'name': name, 'app': VayroConfig.appName});
+      changed();
+      return;
+    }
+    final k = 'vayro.kid.$peer';
+    final prev = await SecureStore.read(k);
+    if (prev != null && prev != kid) {
+      notice = t('{name}’s security code changed — they probably reinstalled or logged in on a new device. Check the safety number.', {'name': name});
+      changed();
+    }
+    if (prev != kid) await SecureStore.write(k, kid);
+  }
+
+  List<Map<String, dynamic>>? _searchRows;
+  DateTime _searchAt = DateTime(2000);
+
+  /// Search this chat (messages are end-to-end encrypted, so it runs on the
+  /// phone over the newest ~1500 messages, like the website).
+  Future<List<(Map<String, dynamic>, String)>> searchMessages(String query) async {
+    final q = query.trim().toLowerCase();
+    if (q.length < 2) return const [];
+    if (_searchRows == null || DateTime.now().difference(_searchAt).inMinutes >= 2) {
+      final rows = <Map<String, dynamic>>[];
+      final cleared = app.prefOf(chat.id).clearedAt;
+      for (var i = 0; i < 3; i++) {
+        var qq = app.sb.from('messages').select().eq('chat_id', chat.id).isFilter('deleted_at', null);
+        if (cleared != null) qq = qq.gt('created_at', cleared.toUtc().toIso8601String());
+        final data = await qq.order('created_at', ascending: false).range(i * 500, i * 500 + 499);
+        rows.addAll(data);
+        if (data.length < 500) break;
+      }
+      await app.crypto!.prefetchKeys(rows.map((r) => r['sender_kid'] as String?));
+      _searchRows = rows;
+      _searchAt = DateTime.now();
+    }
+    final out = <(Map<String, dynamic>, String)>[];
+    for (final row in _searchRows!) {
+      if (app.flags?.hiddenForMe(row['id'] as String) ?? false) continue;
+      final d = await app.crypto!.decrypt(row);
+      final m = d.payload?['m'];
+      final text = [d.payload?['t'], if (m is Map) m['name']].whereType<String>().where((s) => s.isNotEmpty).join(' · ');
+      if (text.toLowerCase().contains(q)) out.add((row, text));
+      if (out.length >= 60) break;
+    }
+    return out;
   }
 
   // ------------------------------------------------------------ loading
