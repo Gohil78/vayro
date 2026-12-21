@@ -4,7 +4,7 @@ Paste this whole file to the next engineer / AI.
 
 ## Context
 - Repo: https://github.com/Gohil78/vayro (public). Commit as `Gohil78 <355988507+Gohil78@users.noreply.github.com>`.
-- Working branch: `feature/parity-calls` (from `main` @ 1c6763e). Merge to `main` with a PR once CI is green.
+- Working branch: `feature/update-check` (from `main` @ 0095c44, 1.0.5 merged via PR #4). Merge to `main` with a PR once CI is green.
 - Web app at the repo root (`index.html`, `css/app.css`, `js/*.js`), served by GitHub Pages: https://gohil78.github.io/vayro/
 - Android app: `app_flutter/` (Flutter 3.50.3, `material_ui` package instead of flutter/material). UI in `lib/ui/`, state in `lib/data/vayro_app.dart`, calls in `lib/calls/`.
 - Supabase project ref `etgfticjyybdmqpduwif`. SQL must be idempotent and also appended to `supabase/vayro-setup.sql`.
@@ -12,7 +12,9 @@ Paste this whole file to the next engineer / AI.
 - The user's goal (Gujarati speaker): app and web must have the same features and the same WhatsApp-like look (light + dark), no mistakes. Full audit: `PARITY.md`.
 
 ## Build / test
-- No local Flutter needed: `.github/workflows/flutter-android.yml` runs `flutter analyze`, `flutter test`, builds the signed APK on pushes to `feature/**`; on `main` it publishes release `latest` (asset `vayro.apk`). Release title comes from `pubspec.yaml` version.
+- No local Flutter needed: `.github/workflows/flutter-android.yml` runs `flutter analyze`, `flutter test`, builds the signed APK on pushes to `feature/**`; on `main` it publishes release `latest` (asset `vayro.apk`). Release title "Vayro Android <pubspec version>", body = the `## <version>` section of `CHANGELOG.md` + install notes after a `---` line.
+- Local Flutter (optional): the sandbox is aarch64; Flutter 3.50.3 linux tarball + replace `bin/cache/dart-sdk` with the Dart 3.14.3 linux-arm64 SDK works; unset http(s)_proxy and set NO_PROXY=127.0.0.1,localhost for `flutter test`.
+- Releasing: bump `version:` in `app_flutter/pubspec.yaml` + add a CHANGELOG.md section, merge to main (README-FLUTTER.md §4a).
 - Web has no build step; GitHub Pages deploys `main`.
 
 ## Status
@@ -23,3 +25,11 @@ See the "Progress log" below (newest last). Anything not marked done there is st
 - 2026-12-21: App calls shipped in code: `lib/calls/call_manager.dart` (signalling over `inbox:<uid>` via Realtime REST broadcast, same shapes as js/calls.js, re-offer 4 s, 45 s timeout, `call_pings` insert, call log in secure storage `vayro.calls.<uid>`), `lib/calls/call_screen.dart` (overlay above all routes via MaterialApp.builder). Ringing from push: `Notifier.showIncomingCall` (channel `call_ring`, full-screen intent, insistent). Chat: call buttons, search (`lib/ui/chat_search.dart`), starred per chat, hide, safety number, emoji button, jump-to-latest, e2e pill, key-change notice, tap quote to jump, links. Profile: voice/video. Calls tab: log + missed badge. You → Account: download my data, delete account. Chats header: camera shortcut. Version 1.0.5; CI release title now read from pubspec.
 - 2026-12-21: Web: change password, invite a friend, Get the Android app, Also from YG (yg_apps), Automatic theme. sw.js cache bumped to hush-v3.1.0.
 - Next: get CI green on feature/parity-calls (analyze/test/build), open PR → merge → confirm release `latest` asset `vayro.apk` updated. Then real-phone tests (see PARITY.md).
+- 2026-12-21 (branch `feature/update-check`, version 1.0.6):
+  - Bubble fix: 1.0.5 still put the time on its own line for short messages (RenderWrap's max intrinsic width ignores `spacing`, so IntrinsicWidth made the Wrap 8 px too narrow). New `InlineMeta` (invisible copy of the time at the end of the text, visible time at bottom-right) for text, deleted and undecryptable messages, sent and received, edited/starred; `test/bubble_test.dart` (EN, Gujarati, Hindi, emoji, RTL, long text).
+  - Verified: call buttons (video + voice) in the 1:1 chat header (hidden when blocked) and Voice/Video on the contact profile are in the code since 1.0.5.
+  - In-app update: `lib/data/update_checker.dart` (GitHub API `releases/tags/latest`, version from the release name vs package_info_plus, 6 h throttle cached in app support `update-check.json`, silent offline, download to cache + `OpenFilex` APK installer, browser fallback), `lib/ui/update_card.dart` (banner, card with What's new, Update button, Check for updates), You tab badge, Help → Check for updates, `REQUEST_INSTALL_PACKAGES`. Tests `test/update_test.dart`. Strings in app_gu/app_hi.
+  - Web: "New version available — Reload" bar on `controllerchange` (only when a previous SW controlled the page), `reg.update()` on tab focus + every 30 min; sw.js `hush-v3.2.0`, install fetches with `cache: 'reload'`.
+  - CI: release body from CHANGELOG.md; warning when the version has no CHANGELOG section; CHANGELOG.md in trigger paths.
+  - Next: CI green → PR → merge → confirm release `latest` = "Vayro Android 1.0.6" with vayro.apk. Phones on ≤1.0.5 must install 1.0.6 by hand once (they have no update checker). Then the PARITY.md "Still different" list.
+

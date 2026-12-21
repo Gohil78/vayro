@@ -69,5 +69,17 @@
  "{app} works on one device at a time.": "{app} એક સમયે એક જ ડિવાઇસ પર ચાલે છે.",
  "Clear call log": "કૉલ લૉગ સાફ કરો",
  "Clear call log?": "કૉલ લૉગ સાફ કરવો છે?",
- "For files over 50 MB (sent phone to phone), use the website for now.": "50 MBથી મોટી ફાઇલો (ફોનથી ફોન) માટે હમણાં વેબસાઇટ વાપરો."
+ "For files over 50 MB (sent phone to phone), use the website for now.": "50 MBથી મોટી ફાઇલો (ફોનથી ફોન) માટે હમણાં વેબસાઇટ વાપરો.",
+ "Update available — v{v}": "અપડેટ ઉપલબ્ધ છે — v{v}",
+ "Version {v}": "વર્ઝન {v}",
+ "Checking…": "તપાસી રહ્યા છીએ…",
+ "Check for updates": "અપડેટ માટે તપાસો",
+ "You have v{v}": "તમારી પાસે v{v} છે",
+ "What’s new": "નવું શું છે",
+ "Downloading…": "ડાઉનલોડ થઈ રહ્યું છે…",
+ "Update": "અપડેટ કરો",
+ "Android will ask to install the update. Allow it, then open Vayro again.": "Android અપડેટ ઇન્સ્ટોલ કરવાનું પૂછશે. મંજૂરી આપો, પછી Vayro ફરી ખોલો.",
+ "Download failed. Opening the download in your browser.": "ડાઉનલોડ નિષ્ફળ ગયું. બ્રાઉઝરમાં ડાઉનલોડ ખોલી રહ્યા છીએ.",
+ "You’re up to date": "તમારી પાસે નવું વર્ઝન જ છે",
+ "Could not check for updates. Try again later.": "અપડેટ તપાસી શકાયું નહીં. પછીથી ફરી પ્રયત્ન કરો."
 }

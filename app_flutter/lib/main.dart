@@ -10,6 +10,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'calls/call_screen.dart';
 import 'config.dart';
 import 'data/secure_store.dart';
+import 'data/update_checker.dart';
 import 'data/vayro_app.dart';
 import 'i18n/i18n.dart';
 import 'push/notifier.dart';
@@ -76,10 +77,13 @@ Future<void> main() async {
       ChangeNotifierProvider.value(value: app.calls),
       ChangeNotifierProvider.value(value: theme),
       ChangeNotifierProvider.value(value: I18n.lang),
+      ChangeNotifierProvider.value(value: UpdateChecker.instance),
     ],
     child: const VayroRoot(),
   ));
   unawaited(app.init());
+  // Newer APK on GitHub? (at most every 6 h, silent when offline)
+  unawaited(UpdateChecker.instance.check());
 }
 
 ThemeMode _themeFrom(String? v) => switch (v) {

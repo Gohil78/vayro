@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import '../calls/call_manager.dart';
 import '../calls/call_screen.dart';
 import '../data/models.dart';
+import '../data/update_checker.dart';
 import '../data/vayro_app.dart';
 import '../i18n/i18n.dart';
 import '../util/format.dart';
@@ -64,12 +65,14 @@ class _HomeScreenState extends State<HomeScreen> {
     setState(() => _tab = i);
     if (i == 0) _app.markAnnouncementsRead();
     if (i == 1) _app.calls.markSeen();
+    if (i == 3) UpdateChecker.instance.check();
   }
 
   @override
   Widget build(BuildContext context) {
     final app = context.watch<VayroApp>();
     final missedCalls = context.watch<CallManager>().missedUnseen;
+    final update = context.watch<UpdateChecker>().hasUpdate;
     final unreadChats = app.visibleChats().where((c) => !app.prefOf(c.id).muted && (c.unread > 0 || app.prefOf(c.id).markedUnread)).length;
     final p = app.profile;
     return PopScope(
@@ -93,6 +96,7 @@ class _HomeScreenState extends State<HomeScreen> {
             icon: Icons.person_outline_rounded,
             activeIcon: Icons.person_rounded,
             label: t('You'),
+            badge: update ? 1 : 0,
             leading: Container(
               padding: const EdgeInsets.all(1.5),
               decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: _tab == 3 ? Theme.of(context).colorScheme.onSurface : Colors.transparent, width: 1.5)),

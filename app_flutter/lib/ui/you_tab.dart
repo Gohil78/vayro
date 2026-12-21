@@ -12,6 +12,7 @@ import '../config.dart';
 import '../crypto/e2e.dart' as e2e;
 import '../data/media_store.dart';
 import '../data/secure_store.dart';
+import '../data/update_checker.dart';
 import '../data/vayro_app.dart';
 import '../i18n/i18n.dart';
 import '../push/notifier.dart';
@@ -22,6 +23,7 @@ import 'pick_chats_screen.dart';
 import 'profile_setup_screen.dart';
 import 'settings_screen.dart';
 import 'theme.dart';
+import 'update_card.dart';
 import 'widgets/common.dart';
 
 /// One row of the You tab (and of its search).
@@ -110,6 +112,7 @@ class _YouTabState extends State<YouTab> {
   void initState() {
     super.initState();
     _loadYg();
+    UpdateChecker.instance.check(); // at most every 6 h
     _scroll.addListener(() {
       final c = _scroll.offset > 250;
       if (c != _collapsed) setState(() => _collapsed = c);
@@ -179,10 +182,12 @@ class _YouTabState extends State<YouTab> {
               ),
               if ((p?.username ?? '').isNotEmpty) Text('@${p!.username}', style: TextStyle(color: vc.muted, fontSize: 15)),
               const SizedBox(height: 18),
+              const UpdateBanner(),
             ]),
           ),
           for (final s in sections) SliverToBoxAdapter(child: YouCard(items: s)),
           if (_yg.isNotEmpty) SliverToBoxAdapter(child: AlsoFromYgCard(apps: _yg, onOpen: (url) => _openUrl(context, url))),
+          const SliverToBoxAdapter(child: UpdateCard()),
           SliverToBoxAdapter(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(32, 8, 32, 8),
@@ -757,11 +762,21 @@ class DevicesScreen extends StatelessWidget {
 class HelpScreen extends StatelessWidget {
   const HelpScreen({super.key});
   @override
-  Widget build(BuildContext context) => _Page(title: t('Help and feedback'), children: [
+  Widget build(BuildContext context) {
+    context.watch<UpdateChecker>();
+    return _Page(title: t('Help and feedback'), children: [
         YouCard(items: [
           YouItem(icon: Icons.public_rounded, label: t('Open Vayro on the website'), external: true, onTap: (c) => _openUrl(c, VayroConfig.websiteUrl)),
           YouItem(icon: Icons.privacy_tip_outlined, label: t('Privacy policy & grievance'), external: true, onTap: (c) => _openUrl(c, VayroConfig.privacyUrl)),
+          YouItem(
+            icon: Icons.system_update_rounded,
+            label: t('Check for updates'),
+            value: UpdateChecker.instance.installed == null ? null : 'v${UpdateChecker.instance.installed}',
+            badge: UpdateChecker.instance.hasUpdate ? 1 : 0,
+            onTap: checkForUpdates,
+          ),
         ]),
         _note(context, t('For files over 50 MB (sent phone to phone), use the website for now.')),
       ]);
+  }
 }

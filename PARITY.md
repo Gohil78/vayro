@@ -92,11 +92,13 @@ Legend: ✅ has it · ⚠️ partly · ❌ missing · **Action** = what this bra
 | Privacy policy & grievance | ✅ | ✅ | — |
 | Help and feedback | ❌ | ✅ | Minor, not added to the web |
 | Get the Android app (download page) | ❌ | n/a | **Done** (web settings) |
+| New version available (update prompt) | ❌ | ❌ | **Done (1.0.6)**: app: "Update available — vX.Y.Z" (You tab badge, banner, card with What's new, Update → installer; Help → Check for updates) from GitHub release `latest`; web: "New version available — Reload" bar when a new `sw.js` takes over |
 
 ## Look and feel
 
 | Item | Web | App | Action |
 |---|---|---|---|
+| Message bubbles | as wide as the text, time on the last line | ⚠️ 1.0.5: time always on its own line (Wrap intrinsic width ignores spacing) | **Fixed (1.0.6)**: `InlineMeta` in `message_bubble.dart` (invisible copy of the time at the end of the text, visible time drawn over it); `test/bubble_test.dart` |
 | Colours | pure black / off-white, grey "me" bubbles, blue read ticks (`css/app.css`) | same palette (`lib/ui/theme.dart`) | Kept identical on both |
 | Tab bar | floating liquid-glass bar (Updates · Calls · Chats · You) | same (glass_nav) | — |
 | Call screen | black, soft aurora, big avatar with rings, round glass buttons, red end / green accept | **Done**: same layout and colours | — |

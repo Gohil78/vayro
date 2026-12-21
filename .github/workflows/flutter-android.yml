@@ -14,11 +14,13 @@ on:
     branches: [main, 'fix/**', 'feature/**']
     paths:
       - 'app_flutter/**'
+      - 'CHANGELOG.md'
       - '.github/workflows/flutter-android.yml'
   pull_request:
     branches: [main]
     paths:
       - 'app_flutter/**'
+      - 'CHANGELOG.md'
       - '.github/workflows/flutter-android.yml'
   workflow_dispatch:
     inputs:
@@ -54,6 +56,9 @@ jobs:
           echo "App version from pubspec.yaml: ${APP_VERSION}"
           echo "VERSION_CODE=$((100000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
           echo "VERSION_NAME=${APP_VERSION:-1.0.0}" >> "$GITHUB_ENV"
+          if ! grep -qE "^## ${APP_VERSION//./\\.}( |$)" ../CHANGELOG.md 2>/dev/null; then
+            echo "::warning::CHANGELOG.md has no section '## ${APP_VERSION}': the release and the in-app update will show no 'What's new'."
+          fi
 
       - name: Signing key (secrets, else app_flutter/android/ci-signing)
         run: |
@@ -153,11 +158,30 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -e
-          NOTES="Vayro for Android (native app) ${VERSION_NAME} (build ${VERSION_CODE}, $(date -u +%Y-%m-%d)) from ${GITHUB_SHA::7}. Download vayro.apk, open it and allow installing from this source. If you have an older Vayro app that came from a different build, uninstall it first (new signing key)."
+          # Release body = "What's new" (the CHANGELOG.md section "## <version>"),
+          # then a line "---" and the install notes. The app shows the part
+          # before "---" in its "Update available" card (lib/data/update_checker.dart).
+          NOTES_FILE="$RUNNER_TEMP/release-notes.md"
+          {
+            echo "## What's new in ${VERSION_NAME}"
+            echo
+            if [ -f CHANGELOG.md ]; then
+              awk -v v="${VERSION_NAME}" '
+                /^## / { if (on) exit; split($2, a, " "); if (a[1] == v) { on = 1; next } }
+                on { print }
+              ' CHANGELOG.md | sed -e '/./,$!d' | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}'
+            fi
+            echo
+            echo "---"
+            echo
+            echo "Vayro for Android (native app) ${VERSION_NAME}, build ${VERSION_CODE}, $(date -u +%Y-%m-%d), from ${GITHUB_SHA::7}."
+            echo "Download vayro.apk, open it and allow installing from this source. If you have an older Vayro app that came from a different build, uninstall it first (new signing key)."
+          } > "$NOTES_FILE"
+          cat "$NOTES_FILE"
           if gh release view latest >/dev/null 2>&1; then
             gh api -X PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/latest" -f sha="${GITHUB_SHA}" -F force=true >/dev/null
-            gh release edit latest --title "Vayro Android ${VERSION_NAME}" --notes "$NOTES" --latest
+            gh release edit latest --title "Vayro Android ${VERSION_NAME}" --notes-file "$NOTES_FILE" --latest
           else
-            gh release create latest --target "${GITHUB_SHA}" --title "Vayro Android ${VERSION_NAME}" --notes "$NOTES" --latest
+            gh release create latest --target "${GITHUB_SHA}" --title "Vayro Android ${VERSION_NAME}" --notes-file "$NOTES_FILE" --latest
           fi
           gh release upload latest vayro.apk --clobber
