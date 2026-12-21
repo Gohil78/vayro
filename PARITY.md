@@ -12,7 +12,7 @@ Legend: ✅ has it · ⚠️ partly · ❌ missing · **Action** = what this bra
 | 1:1 voice call (WebRTC, signalling on `inbox:<uid>` broadcast, event `call`) | ✅ `js/calls.js` | ❌ ("calls work on the website") | **Done**: `lib/calls/call_manager.dart` (flutter_webrtc), same message shapes `{t:'offer'\|'answer'\|'ice'\|'cancel'\|'busy'\|'decline'\|'end', callId, sdp, video, name, c, re, from}` |
 | 1:1 video call | ✅ | ❌ | **Done** (same) |
 | Same ICE servers (Google STUN, optional TURN) | ✅ `config.js` | ❌ | **Done**: `VayroConfig.iceServers` / `VayroConfig.turn` mirror `config.js` |
-| Call buttons in the chat header (phone + video) | ✅ | ❌ | **Done** (1:1 chats, hidden when blocked) |
+| Call buttons in the chat header (video + phone, WhatsApp order) | ✅ | ❌ | **Done** (1:1 chats, hidden when blocked); web order changed to video, phone to match |
 | Voice / Video buttons on the contact profile | ✅ | ❌ | **Done** |
 | Incoming call screen (accept / decline), ringtone, vibration | ✅ synthesized tone | ❌ | **Done** (generated ring / ringback WAV in `assets/sounds/`, vibration) |
 | In-call: mute, speaker, camera on/off, switch camera, hang up, timer | ✅ | ❌ | **Done** (speaker uses `Helper.setSpeakerphoneOn`, real earpiece ⇄ loudspeaker) |
@@ -58,6 +58,7 @@ Legend: ✅ has it · ⚠️ partly · ❌ missing · **Action** = what this bra
 | Jump-to-latest button | ✅ | ❌ | **Done** |
 | Tap a quoted reply → scroll to the original | ✅ | ❌ | **Done** (when the original is loaded) |
 | Blocked bar (tap to unblock) | ✅ | ✅ | — |
+| Tappable links in messages | ✅ linkify | ❌ plain text | **Done** |
 | Paste / drag & drop files | ✅ desktop | n/a | — |
 
 ## Profile / groups
@@ -90,6 +91,7 @@ Legend: ✅ has it · ⚠️ partly · ❌ missing · **Action** = what this bra
 | Admin panel link (admins only) | ✅ | ❌ | Not needed in the app (admin.html is a web tool) |
 | Privacy policy & grievance | ✅ | ✅ | — |
 | Help and feedback | ❌ | ✅ | Minor, not added to the web |
+| Get the Android app (download page) | ❌ | n/a | **Done** (web settings) |
 
 ## Look and feel
 
@@ -107,3 +109,8 @@ Legend: ✅ has it · ⚠️ partly · ❌ missing · **Action** = what this bra
 4. **"Vayro Official" row inside the chat list**: app keeps it in the Updates tab.
 5. **Sign out & wipe**, **admin link**: web only. **Help and feedback**: app only.
 6. **Offline bar**: web only (the app silently polls while offline).
+7. **Call log** is per device on both (web: per browser, app: per phone), by design (never stored on the server).
+
+## Notes found during the audit (not changed)
+- Every new message fires two push triggers on the server (`messages_push` → old `push` function, and `vayro_message_push` → `push-message`). Both use the chat id as the notification tag and the app de-duplicates by message id, so people see one notification, but it doubles FCM traffic. Dropping `messages_push` is safe once every client is on the `push-message` format; left alone here (no server changes without the owner).
+- TURN is empty in both `config.js` and `lib/config.dart`. On strict mobile networks (CGNAT) a call can connect but stay silent; add the same TURN server to both files when that happens.
