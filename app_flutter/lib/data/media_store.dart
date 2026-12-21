@@ -46,6 +46,21 @@ class MediaStore {
 
   static Future<Uint8List> readFile(String path) => File(path).readAsBytes();
 
+  /// Bytes of decrypted files kept on this device.
+  static Future<int> usedBytes() async {
+    final r = await _root();
+    var n = 0;
+    if (!await r.exists()) return 0;
+    await for (final f in r.list(recursive: true, followLinks: false)) {
+      if (f is File) {
+        try {
+          n += await f.length();
+        } catch (_) {}
+      }
+    }
+    return n;
+  }
+
   static Future<void> clearAll() async {
     final r = await _root();
     if (await r.exists()) await r.delete(recursive: true);

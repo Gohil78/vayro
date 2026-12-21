@@ -8,3 +8,6 @@ android-shell/www/
 **/build/
 **/.gradle/
 local.properties
+
+# CI signing key for the Flutter app (see app_flutter/android/ci-signing/README.md)
+!app_flutter/android/ci-signing/*.jks

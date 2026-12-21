@@ -9,10 +9,10 @@ iPhone users keep using the website for now. The code is ready for iOS later.
 
 ## Read this first (important)
 
-1. **Same signing key.** The new app has the same package name (`com.gohil78.vayro`), so it
-   installs as an **update** of the old app, but only if it is signed with the **same keystore**
-   (the `ANDROID_KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD` secrets).
-   With a different keystore, phones must uninstall the old app first.
+1. **New signing key (from 1.0.3).** The app is now signed with Vayro's own release key
+   (`app_flutter/android/ci-signing/`, see **4b. Signing**). Phones that have an older Vayro
+   app signed with a different key (the Capacitor app, or an APK signed somewhere else) must
+   **uninstall it first**, then install the new `vayro.apk`. Later updates install in place.
 2. **Version number.** The new app's version code is `100000 + run number`, which is always
    higher than the old app's, so Android accepts it as an update.
 3. **Sign in again, new keys.** The old app kept its login and encryption key inside its web view.
@@ -108,22 +108,74 @@ To turn it off: run `drop trigger if exists vayro_file_push on public.messages;`
 
 ---
 
+## 3b. Push notifications when the app is closed (`push-message`)
+
+Every new message (text or file) sends a push to the receiver's phone, even when Vayro is in
+the background or swiped away. Three steps, once:
+
+1. **SQL:** Supabase → **SQL Editor → New query** → paste the whole `supabase/vayro-setup.sql`
+   → **Run** (safe to run again; it replaces the two older migration files).
+2. **Function:** Supabase → **Edge Functions → Deploy a new function → Via Editor**, name
+   **`push-message`**, paste `supabase/functions/push-message/index.ts`, **turn OFF "Verify JWT"**,
+   Deploy. (CLI: `npx supabase@2.122.1 functions deploy push-message --project-ref etgfticjyybdmqpduwif --no-verify-jwt`)
+3. **Secret:** Firebase project **vayro-8d5b2** → Project settings → **Service accounts →
+   Generate new private key**. Supabase → **Edge Functions → Secrets** → **`FCM_SERVICE_ACCOUNT`**
+   = the whole JSON file. Never commit this file.
+
+---
+
 ## 4. Build and install the APK
 
-1. After the push to `main`, open GitHub → **Actions → Flutter Android APK**. It runs the
-   tests (including the encryption check against the website's `js/crypto.js`), then builds.
-2. When it is green, open the run → **Artifacts** → download **`vayro-flutter-apk`** (signed)
-   or **`vayro-flutter-unsigned-apk`** (when the signing secrets are missing; it must be
-   signed before it can be installed).
-3. Install it on a phone that has the old app: it updates in place (same keystore).
+Every push to `main`, `fix/**` or `feature/**` and every pull request to `main` that changes
+`app_flutter/` runs **Actions → Flutter Android APK**: analyzer, tests (including the encryption
+check against the website's `js/crypto.js`), then a **signed** release APK.
 
-**When you are happy and want everyone to get it:**
-1. Actions → **Flutter Android APK** → **Run workflow** → tick **publish** → Run. This replaces
-   `releases/latest/download/vayro.apk` with the new app.
-2. Actions → **Android APK** (the old Capacitor build) → **⋯ → Disable workflow**, so the next
-   website change doesn't publish the old app over the new one.
+- **Branches and pull requests:** open the run → **Artifacts** → **`vayro-flutter-apk`**.
+- **`main`:** the same APK is also published to the release **`latest`**:
+  **<https://github.com/Gohil78/vayro/releases/latest/download/vayro.apk>**
+- Manual: Actions → Flutter Android APK → **Run workflow** (tick **publish** to publish).
 
-Until you do this, the public download stays the old app. Nothing changes for users.
+The version name is set in the workflow (`APP_VERSION: 1.0.3` in
+`.github/workflows/flutter-android.yml`); the version code is `100000 + run number`, so every
+build is an update of the one before. The old Capacitor workflow (**Android APK**,
+`android.yml`) now only runs by hand, so it never publishes the old app over the new one.
+
+### 4b. Signing
+
+The release key is `app_flutter/android/ci-signing/vayro-release.jks` (alias `vayro`, RSA 4096,
+valid to 2054, certificate SHA-256 `D7:DA:EA:59:71:F9:D8:03:77:CC:A2:98:99:25:85:5D:4B:C8:21:42:7C:59:D3:71:E4:AF:A8:FA:07:2B:31:03`)
+with its passwords in `signing.properties` next to it. `android/app/build.gradle.kts` uses, in order:
+the GitHub secrets **`ANDROID_KEYSTORE_BASE64` / `KEYSTORE_PASSWORD` / `KEY_ALIAS` / `KEY_PASSWORD`**
+when they are set, else the `ci-signing/` folder, else debug keys locally (unsigned on CI).
+
+**Security caveat:** the repository is public, so the committed key can be read by anyone and
+used to sign an APK that installs as an update of Vayro. Fine for testing; before a wide release,
+add the four secrets (GitHub → Settings → Secrets and variables → Actions) with the **same** key
+(`base64 -w0 vayro-release.jks` for `ANDROID_KEYSTORE_BASE64`, the passwords from
+`signing.properties`) and delete `app_flutter/android/ci-signing/`. Keep a private backup of
+the `.jks` and its password: losing the key means every phone has to uninstall to update.
+
+---
+
+## 4c. The "You" tab and "Also from YG"
+
+The You tab looks like WhatsApp's new iOS "You" screen: a round search button (searches the
+settings), a pill with **Invite** (share sheet) and **Edit profile**, your photo with your
+**About** text in a thought bubble, your name (tap the ⌄ for your account and Sign out; it moves
+into the top bar when you scroll), then rounded cards: **Starred messages, New group, Archived,
+Devices** · **Account** (email, edit profile, change password, sign out), **Privacy** (blocked
+contacts, hidden chats, privacy policy), **Chats** (archived, hidden-chats PIN; the badge counts
+archived chats with unread messages), **Appearance** (theme, language), **Notifications**,
+**Storage and data** (space used by downloaded files, clear them) · **Help and feedback**,
+**Invite a friend**, and **Also from YG**. English, ગુજરાતી and हिन्दी. Code: `app_flutter/lib/ui/you_tab.dart`.
+
+**To edit "Also from YG":** open `app_flutter/lib/config.dart` and change the
+`alsoFromYg` list. Each entry is
+`YgApp(name: 'Name', url: 'https://…', icon: Icons.some_icon, logoUrl: 'https://…/logo.png')`
+(`logoUrl` is optional; `icon` is any [Material icon](https://fonts.google.com/icons) and is
+shown when there is no logo). Tapping opens the link in the phone's browser. The four entries
+marked `PLACEHOLDER` (YG App 1–4) are examples to replace. Make the list empty (`[]`) to hide
+the section. Push to `main` and the next APK has the change.
 
 ---
 
@@ -150,7 +202,7 @@ Until you do this, the public download stays the old app. Nothing changes for us
   (unread badges, your photo on "You"). Pure black and off-white themes only (System / Dark / Light).
   - Updates: "Vayro Official" announcements (`my_announcements`), marked read when opened.
   - Calls: placeholder that says calls are on the website for now.
-  - You: settings.
+  - You: WhatsApp-style "You" screen (see 4c).
 - **Long-press a chat**: Pin / Unpin (max 3), Mute (8 hours / 1 week / Always) / Unmute,
   Mark as read / unread, Archive / Unarchive, Hide / Unhide, View profile / Group info,
   Block / Unblock, Clear chat, Delete chat. Saved to `chat_prefs` and `blocks` exactly like
@@ -205,7 +257,7 @@ Until you do this, the public download stays the old app. Nothing changes for us
 ## 7. What was checked
 
 - `flutter analyze`: no issues (Flutter 3.50.3).
-- `flutter test`: 16 tests pass. The encryption test runs the website's real `js/crypto.js` in
+- `flutter test`: 19 tests pass (3 new for the You tab). The encryption test runs the website's real `js/crypto.js` in
   Node and checks both directions: a message, a file and a typing draft encrypted by the
   website are decrypted by the app (as the receiver and as the sender's own copy), and the
   website decrypts what the app encrypted. Safety number and key fingerprint match too.

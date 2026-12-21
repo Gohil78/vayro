@@ -12,3 +12,6 @@ GeneratedPluginRegistrant.java
 key.properties
 **/*.keystore
 **/*.jks
+
+# CI signing key (see ci-signing/README.md)
+!ci-signing/*.jks

@@ -13,10 +13,20 @@ if (file("google-services.json").exists()) {
     logger.warn("google-services.json not found: building without push notifications")
 }
 
-// Release signing from the same secrets as the old Capacitor workflow
-// (ANDROID_KEYSTORE_FILE is the decoded ANDROID_KEYSTORE_BASE64). Use the SAME
-// keystore as the current vayro.apk, or phones must uninstall the old app first.
+// Release signing, first match wins:
+// 1. GitHub secrets ANDROID_KEYSTORE_BASE64 / KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD
+//    (the workflow decodes the keystore and sets ANDROID_KEYSTORE_FILE).
+// 2. android/ci-signing/signing.properties + its .jks (committed so CI can sign
+//    while the secrets are not set; see README-FLUTTER.md "Signing").
+// 3. Otherwise: debug keys locally, unsigned on CI.
+// Always sign with the SAME key, or phones must uninstall the app before updating.
 val keystoreFile: String? = System.getenv("ANDROID_KEYSTORE_FILE")?.takeIf { it.isNotBlank() }
+val ciSigningProps = java.util.Properties().apply {
+    val f = rootProject.file("ci-signing/signing.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+val ciStoreFile: File? = ciSigningProps.getProperty("storeFile")?.let { rootProject.file("ci-signing/$it") }?.takeIf { it.exists() }
+val hasReleaseKey = keystoreFile != null || ciStoreFile != null
 
 android {
     namespace = "com.gohil78.vayro"
@@ -47,14 +57,21 @@ android {
                 keyAlias = System.getenv("KEY_ALIAS")
                 keyPassword = System.getenv("KEY_PASSWORD")
             }
+        } else if (ciStoreFile != null) {
+            create("release") {
+                storeFile = ciStoreFile
+                storePassword = ciSigningProps.getProperty("storePassword")
+                keyAlias = ciSigningProps.getProperty("keyAlias")
+                keyPassword = ciSigningProps.getProperty("keyPassword")
+            }
         }
     }
 
     buildTypes {
         release {
-            // Signed when the keystore secrets exist; otherwise CI publishes an
+            // Release key when there is one (see above); otherwise CI makes an
             // unsigned APK artifact (debug keys locally so `flutter run --release` works).
-            signingConfig = if (keystoreFile != null) signingConfigs.getByName("release") else if (System.getenv("CI") == "true") null else signingConfigs.getByName("debug")
+            signingConfig = if (hasReleaseKey) signingConfigs.getByName("release") else if (System.getenv("CI") == "true") null else signingConfigs.getByName("debug")
             isMinifyEnabled = false
             isShrinkResources = false
         }
