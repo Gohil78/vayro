@@ -32,6 +32,12 @@ class VayroConfig {
   /// Public download page for the Android app (used by "Invite a friend").
   static const downloadUrl = 'https://gohil78.github.io/vayro/download.html';
 
+  /// In-app update check: the GitHub release "latest" that CI publishes from
+  /// main (title "Vayro Android X.Y.Z", notes = what's new, asset vayro.apk).
+  static const updateReleaseApi = 'https://api.github.com/repos/Gohil78/vayro/releases/tags/latest';
+  static const updateApkName = 'vayro.apk';
+  static const updateApkUrl = 'https://github.com/Gohil78/vayro/releases/latest/download/vayro.apk';
+
   // ------------------------------------------------------------------
   // "Also from YG" (bottom of the You tab).
   //

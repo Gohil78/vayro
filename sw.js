@@ -1,6 +1,6 @@
 // Vayro service worker: offline app shell + CDN module cache.
 // Bump VERSION when you change files so phones pick up the update.
-const VERSION = 'hush-v3.1.0';
+const VERSION = 'hush-v3.2.0'; // 1.0.6: "New version available — Reload" bar
 const SHELL = [
   './', './index.html', './privacy.html', './manifest.webmanifest', './config.js',
   './css/app.css',
@@ -13,7 +13,8 @@ const SHELL = [
 const CDN = /^https:\/\/(esm\.sh|cdn\.jsdelivr\.net|www\.gstatic\.com\/firebasejs)\//;
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  // cache: 'reload' skips the browser's HTTP cache, so a new version caches the new files.
+  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {

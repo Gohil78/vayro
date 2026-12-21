@@ -54,32 +54,33 @@ class MessageBubble extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final vc = context.vc;
-    final app = context.read<VayroApp>();
     final bg = mine ? vc.me : vc.them;
     final fg = mine ? vc.meText : vc.themText;
     final muted = fg.withValues(alpha: .6);
     final p = m.payload ?? const {};
     final text = (p['t'] as String?) ?? '';
     final children = <Widget>[];
-    Widget? textWidget; // the message text, joined with the time below
+    final isDeleted = m.deleted || m.row['deleted_at'] != null;
+    var jumbo = false;
 
     if (showSender) {
       final hue = hueOf(m.senderId).toDouble();
       final dark = Theme.of(context).brightness == Brightness.dark;
       children.add(Padding(
         padding: const EdgeInsets.only(bottom: 2),
-        child: Text(app.nameOf(m.senderId), style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: HSLColor.fromAHSL(1, hue, .7, dark ? .72 : .36).toColor())),
+        child: Text(context.read<VayroApp>().nameOf(m.senderId), style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: HSLColor.fromAHSL(1, hue, .7, dark ? .72 : .36).toColor())),
       ));
     }
 
-    if (m.deleted || m.row['deleted_at'] != null) {
-      children.add(_italic(Icons.block_rounded, mine ? t('You deleted this message') : t('This message was deleted'), muted));
+    // A deleted / undecryptable message: one italic line, time inline.
+    (IconData, String)? notice;
+    if (isDeleted) {
+      notice = (Icons.block_rounded, mine ? t('You deleted this message') : t('This message was deleted'));
     } else if (m.err != null) {
-      children.add(_italic(
+      notice = (
         Icons.lock_rounded,
         m.err == 'otherdevice' || m.err == 'nokey' ? t('Sent before this device was set up — it can’t be decrypted here.') : t('This message could not be decrypted.'),
-        muted,
-      ));
+      );
     } else {
       if (p['fw'] == true) children.add(_italic(Icons.shortcut_rounded, t('Forwarded'), muted, size: 12));
       final rq = p['rq'];
@@ -101,35 +102,41 @@ class MessageBubble extends StatelessWidget {
       }
       if (text.isNotEmpty) {
         final t = text.trim();
-        final jumbo = t.runes.isNotEmpty && t.runes.length <= 3 && t.runes.every((r) => r >= 0x2190 && r != 0x3000);
-        textWidget = Padding(
-          padding: const EdgeInsets.only(top: 2),
-          child: jumbo ? Text(text, style: TextStyle(color: fg, fontSize: 40, height: 1.3)) : _Linkified(text: text, style: TextStyle(color: fg, fontSize: 16, height: 1.3)),
-        );
+        jumbo = t.runes.isNotEmpty && t.runes.length <= 3 && t.runes.every((r) => r >= 0x2190 && r != 0x3000);
       }
     }
 
-    final meta = Padding(
-      padding: const EdgeInsets.only(top: 4),
-      child: Row(mainAxisSize: MainAxisSize.min, children: [
-        if (starred && !m.deleted) Padding(padding: const EdgeInsets.only(right: 3), child: Icon(Icons.star_rounded, size: 12, color: muted)),
-        if (m.row['edited_at'] != null && !m.deleted) Text('${t('edited')}  ', style: TextStyle(fontSize: 11, color: muted)),
-        Text(fmtTime(m.createdAt), style: TextStyle(fontSize: 11, color: muted)),
-        if (mine && m.row['deleted_at'] == null) ...[const SizedBox(width: 3), Ticks(_tick, color: muted, size: 15)],
-      ]),
-    );
-    if (textWidget != null && m.media == null) {
-      // WhatsApp style: a short message keeps the time on the same line, and
-      // the bubble is only as wide as its text.
-      children.add(Wrap(
-        alignment: WrapAlignment.end,
-        crossAxisAlignment: WrapCrossAlignment.end,
-        spacing: 8,
-        children: [textWidget, meta],
+    final meta = Row(mainAxisSize: MainAxisSize.min, children: [
+      if (starred && !m.deleted) Padding(padding: const EdgeInsets.only(right: 3), child: Icon(Icons.star_rounded, size: 12, color: muted)),
+      if (m.row['edited_at'] != null && !m.deleted) Text('${t('edited')}  ', style: TextStyle(fontSize: 11, color: muted)),
+      Text(fmtTime(m.createdAt), style: TextStyle(fontSize: 11, color: muted)),
+      if (mine && m.row['deleted_at'] == null) ...[const SizedBox(width: 3), Ticks(_tick, color: muted, size: 15)],
+    ]);
+    final textStyle = TextStyle(color: fg, fontSize: 16, height: 1.3);
+    if (notice != null) {
+      final (icon, label) = notice;
+      children.add(InlineMeta(
+        meta: meta,
+        child: (spacer) => Text.rich(TextSpan(style: TextStyle(fontStyle: FontStyle.italic, fontSize: 14, color: muted, height: 1.3), children: [
+          WidgetSpan(alignment: PlaceholderAlignment.middle, child: Padding(padding: const EdgeInsets.only(right: 4), child: Icon(icon, size: 15, color: muted))),
+          TextSpan(text: label),
+          spacer,
+        ])),
       ));
+    } else if (m.media == null && text.isNotEmpty && !jumbo) {
+      // WhatsApp style: the bubble is only as wide as its text, and the time
+      // sits on the last line when it fits there (else just below, on the right).
+      // An invisible copy of the time ends the text, so the text keeps room
+      // for it; the visible time is drawn over that room.
+      children.add(InlineMeta(meta: meta, child: (spacer) => _Linkified(text: text, style: textStyle, trailing: spacer)));
     } else {
-      if (textWidget != null) children.add(textWidget);
-      children.add(Align(alignment: Alignment.centerRight, child: meta));
+      if (text.isNotEmpty) {
+        children.add(Padding(
+          padding: const EdgeInsets.only(top: 2),
+          child: jumbo ? Text(text, style: TextStyle(color: fg, fontSize: 40, height: 1.3)) : _Linkified(text: text, style: textStyle),
+        ));
+      }
+      children.add(Align(alignment: Alignment.centerRight, child: Padding(padding: const EdgeInsets.only(top: 4), child: meta)));
     }
     if (m.failed) {
       children.add(Text((m.row['_error'] as String?) ?? t('Not sent. Tap and hold to retry.'), style: TextStyle(fontSize: 12, color: vc.danger)));
@@ -159,6 +166,7 @@ class MessageBubble extends StatelessWidget {
                 border: mine ? null : Border.all(color: vc.stroke),
               ),
               child: m.media == null
+                  // As wide as the widest line (text + time, quote, name), never wider.
                   ? IntrinsicWidth(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: children))
                   : Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: children),
             ),
@@ -419,11 +427,48 @@ class _PhotoView extends StatelessWidget {
 }
 
 
+/// Text with the message time on its last line, like WhatsApp.
+///
+/// [child] gets a span to put at the end of its text: an invisible copy of
+/// [meta] (plus a small gap). The text wraps around it, so the visible [meta],
+/// drawn at the bottom right, never covers a letter: a short message keeps the
+/// time on the same line; when the last line is full the time moves below it.
+/// Works for any script (Gujarati, Hindi, emoji) because the room is measured
+/// by the real layout, not guessed.
+class InlineMeta extends StatelessWidget {
+  const InlineMeta({super.key, required this.meta, required this.child});
+  final Widget meta;
+  final Widget Function(InlineSpan spacer) child;
+
+  @override
+  Widget build(BuildContext context) {
+    final spacer = WidgetSpan(
+      alignment: PlaceholderAlignment.bottom,
+      child: ExcludeSemantics(
+        child: Padding(
+          padding: const EdgeInsetsDirectional.only(start: 8),
+          child: Visibility(visible: false, maintainSize: true, maintainAnimation: true, maintainState: true, child: meta),
+        ),
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.only(top: 2),
+      child: Stack(children: [
+        child(spacer),
+        PositionedDirectional(end: 0, bottom: 0, child: meta),
+      ]),
+    );
+  }
+}
+
 /// Message text with tappable links (website linkify()).
 class _Linkified extends StatefulWidget {
-  const _Linkified({required this.text, required this.style});
+  const _Linkified({required this.text, required this.style, this.trailing});
   final String text;
   final TextStyle style;
+
+  /// Put after the text (the room kept for the time).
+  final InlineSpan? trailing;
   @override
   State<_Linkified> createState() => _LinkifiedState();
 }
@@ -443,7 +488,10 @@ class _LinkifiedState extends State<_Linkified> {
   @override
   Widget build(BuildContext context) {
     final text = widget.text;
-    if (!_re.hasMatch(text)) return Text(text, style: widget.style);
+    if (!_re.hasMatch(text)) {
+      if (widget.trailing == null) return Text(text, style: widget.style);
+      return Text.rich(TextSpan(style: widget.style, children: [TextSpan(text: text), widget.trailing!]));
+    }
     for (final r in _taps) {
       r.dispose();
     }
@@ -466,6 +514,7 @@ class _LinkifiedState extends State<_Linkified> {
       at = m.end;
     }
     if (at < text.length) spans.add(TextSpan(text: text.substring(at)));
+    if (widget.trailing != null) spans.add(widget.trailing!);
     return Text.rich(TextSpan(style: widget.style, children: spans));
   }
 }

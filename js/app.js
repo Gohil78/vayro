@@ -1642,12 +1642,35 @@ function renderNotConfigured() {
 }
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-  navigator.serviceWorker.register('sw.js').catch((e) => console.warn('SW', e));
+  // New website version: the new sw.js takes over (skipWaiting + claim) and we
+  // offer a reload, like the app's "Update available". Only when an older
+  // service worker was already running (not on the very first visit).
+  const hadController = !!navigator.serviceWorker.controller;
+  let updateShown = false;
+  navigator.serviceWorker.addEventListener?.('controllerchange', () => {
+    if (!hadController || updateShown) return;
+    updateShown = true;
+    showWebUpdateBar();
+  });
+  navigator.serviceWorker.register('sw.js').then((reg) => {
+    // Look for a new version when the tab comes back and every 30 minutes.
+    const check = () => reg.update().catch(() => {});
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+    setInterval(check, 30 * 60 * 1000);
+  }).catch((e) => console.warn('SW', e));
   navigator.serviceWorker.addEventListener?.('message', (e) => {
     const app = window.hushApp; if (!app?.me) return;
     if (e.data?.openChat) app.openChat(e.data.openChat);
     if (e.data?.pushRefresh) refreshPush(app.sb);
   });
+}
+function showWebUpdateBar() {
+  if (document.querySelector('.update-bar')) return;
+  const bar = h('div', { class: 'update-bar glass', role: 'status', 'aria-live': 'polite' },
+    h('span', null, t('New version available')),
+    h('button', { class: 'btn primary small', type: 'button', onclick: () => location.reload() }, t('Reload')),
+    h('button', { class: 'icon-btn', type: 'button', 'aria-label': t('Close'), title: t('Close'), onclick: () => bar.remove() }, icon('x', 18)));
+  document.body.append(bar);
 }
 if (!window.isSecureContext && location.hostname !== 'localhost') {
   document.body.prepend(h('div', { class: 'insecure' }, 'Open this site over HTTPS — install, camera, microphone and encryption need a secure connection.'));

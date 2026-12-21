@@ -431,6 +431,11 @@ code { background: var(--glass-3); padding: 1px 6px; border-radius: 6px; }
 .set-h { margin: 14px 10px 4px; font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
 .toast { position: fixed; left: 50%; bottom: calc(96px + var(--safe-b)); z-index: 90; transform: translate(-50%, 20px); opacity: 0; padding: 11px 18px; border-radius: 999px; background: var(--primary); color: var(--primary-ink); font-size: 14px; max-width: min(92vw, 480px); text-align: center; transition: all .3s var(--spring); pointer-events: none; box-shadow: var(--shadow); }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
+/* "New version available — Reload" (new sw.js deployed) */
+.update-bar { position: fixed; left: 50%; top: calc(10px + var(--safe-t)); transform: translateX(-50%); z-index: 95; display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 16px; border-radius: 999px; box-shadow: var(--shadow); font-size: 14px; max-width: min(94vw, 480px); animation: update-in .35s var(--spring); }
+.update-bar .btn { padding: 6px 14px; min-height: 0; }
+.update-bar .icon-btn { width: 32px; height: 32px; }
+@keyframes update-in { from { opacity: 0; transform: translate(-50%, -16px); } to { opacity: 1; transform: translate(-50%, 0); } }
 
 /* ---------- calls ---------- */
 .call-screen { position: fixed; inset: 0; z-index: 80; display: grid; grid-template-rows: 1fr auto; color: #fff; background: #000; animation: fadein .3s; overflow: hidden; }

@@ -135,9 +135,24 @@ check against the website's `js/crypto.js`), then a **signed** release APK.
   **<https://github.com/Gohil78/vayro/releases/latest/download/vayro.apk>**
 - Manual: Actions → Flutter Android APK → **Run workflow** (tick **publish** to publish).
 
-The version name is set in the workflow (`APP_VERSION: 1.0.3` in
-`.github/workflows/flutter-android.yml`); the version code is `100000 + run number`, so every
-build is an update of the one before. The old Capacitor workflow (**Android APK**,
+The version name comes from `version:` in `app_flutter/pubspec.yaml` (for example
+`version: 1.0.6+100003` → 1.0.6); the version code is `100000 + run number` (set by the workflow,
+the `+…` in pubspec is only a placeholder), so every build is an update of the one before.
+
+### 4a. Releasing a new version (and the in-app "Update available")
+
+1. Raise `version:` in `app_flutter/pubspec.yaml` (1.0.6 → 1.0.7).
+2. Add a section `## 1.0.7 — date` at the top of `CHANGELOG.md` (simple English, one Gujarati line).
+3. Merge to `main`. CI publishes the release **`latest`** with the title **"Vayro Android 1.0.7"**,
+   the CHANGELOG section as **What's new**, and `vayro.apk`.
+4. Phones with 1.0.6 or newer see **"Update available — v1.0.7"** in the You tab (a badge on the
+   You tab, a banner at the top, a card with what's new at the bottom) and in
+   You → Help and feedback → **Check for updates**. **Update** downloads `vayro.apk` and opens
+   Android's installer (the first time Android asks to allow installs from Vayro); if that fails,
+   the browser downloads it. The app asks GitHub at most every 6 hours (`lib/data/update_checker.dart`),
+   and silently does nothing when offline. Phones on 1.0.5 or older must install 1.0.6 once by hand.
+
+If the version is not raised, the APK is still published but no phone is told about it. The old Capacitor workflow (**Android APK**,
 `android.yml`) now only runs by hand, so it never publishes the old app over the new one.
 
 ### 4b. Signing

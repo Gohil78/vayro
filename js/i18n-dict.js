@@ -442,6 +442,8 @@ export const GU = {
  "The current password is wrong.": "હાલનો પાસવર્ડ ખોટો છે.",
  "The new password must be different from the current one.": "નવો પાસવર્ડ હાલના પાસવર્ડથી અલગ હોવો જોઈએ.",
  "The server asks for an email confirmation before changing the password. Turn off “Secure password change” in Supabase → Authentication, or change it on the website.": "પાસવર્ડ બદલતા પહેલાં સર્વર ઇમેઇલ પુષ્ટિ માંગે છે. Supabase → Authentication માં “Secure password change” બંધ કરો, અથવા વેબસાઇટ પર બદલો.",
+ "New version available": "નવું વર્ઝન ઉપલબ્ધ છે",
+ "Reload": "ફરી લોડ કરો",
 };
 export const HI = {
  "Current PIN": "मौजूदा PIN",
@@ -885,4 +887,6 @@ export const HI = {
  "The current password is wrong.": "मौजूदा पासवर्ड गलत है.",
  "The new password must be different from the current one.": "नया पासवर्ड मौजूदा पासवर्ड से अलग होना चाहिए.",
  "The server asks for an email confirmation before changing the password. Turn off “Secure password change” in Supabase → Authentication, or change it on the website.": "पासवर्ड बदलने से पहले सर्वर ईमेल पुष्टि माँगता है. Supabase → Authentication में “Secure password change” बंद करें, या वेबसाइट पर बदलें.",
+ "New version available": "नया वर्ज़न उपलब्ध है",
+ "Reload": "रीलोड करें",
 };
