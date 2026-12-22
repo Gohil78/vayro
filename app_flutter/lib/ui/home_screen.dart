@@ -3,6 +3,9 @@ import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../data/status_store.dart';
+import 'status_screens.dart';
+
 import '../calls/call_manager.dart';
 import '../calls/call_screen.dart';
 import '../data/models.dart';
@@ -63,7 +66,10 @@ class _HomeScreenState extends State<HomeScreen> {
   void _select(int i) {
     if (i == _tab && i == 2) _chatsKey.currentState?.scrollTop();
     setState(() => _tab = i);
-    if (i == 0) _app.markAnnouncementsRead();
+    if (i == 0) {
+      _app.markAnnouncementsRead();
+      _app.status.load();
+    }
     if (i == 1) _app.calls.markSeen();
     if (i == 3) UpdateChecker.instance.check();
   }
@@ -89,7 +95,7 @@ class _HomeScreenState extends State<HomeScreen> {
           YouTab(bottomPadding: _navSpace(context)),
         ]),
         bottomNavigationBar: GlassNavBar(index: _tab, onTap: _select, tabs: [
-          GlassTab(icon: Icons.donut_large_rounded, activeIcon: Icons.donut_large_rounded, label: t('Updates'), badge: app.announcementsUnread),
+          GlassTab(icon: Icons.donut_large_rounded, activeIcon: Icons.donut_large_rounded, label: t('Updates'), badge: app.announcementsUnread + (_tab == 0 ? 0 : context.watch<StatusStore>().unseenPeople)),
           GlassTab(icon: Icons.call_outlined, activeIcon: Icons.call_rounded, label: t('Calls'), badge: _tab == 1 ? 0 : missedCalls),
           GlassTab(icon: Icons.chat_bubble_outline_rounded, activeIcon: Icons.chat_bubble_rounded, label: t('Chats'), badge: unreadChats),
           GlassTab(
@@ -388,8 +394,10 @@ class _UpdatesTab extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: Text(t('Updates'), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 28))),
       body: RefreshIndicator(
-        onRefresh: app.loadAnnouncements,
+        onRefresh: () => Future.wait([app.loadAnnouncements(), app.status.load(force: true)]),
         child: ListView(physics: const AlwaysScrollableScrollPhysics(), padding: EdgeInsets.only(bottom: _navSpace(context)), children: [
+          const StatusSection(),
+          const Divider(height: 24),
           Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 8), child: Text(t('Announcements'), style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16))),
           if (list.isEmpty) Padding(padding: const EdgeInsets.all(24), child: Center(child: Text(t('No updates yet.'), style: TextStyle(color: vc.muted)))),
           for (final a in list)

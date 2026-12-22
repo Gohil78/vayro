@@ -13,6 +13,7 @@ import { pushConfigured, pushAvailable, pushState, enablePush, disablePush, refr
 import { Prefs } from './prefs.js';
 import { P2P } from './p2p.js';
 import { isNative, appHidden, onAppState, setNativeTheme, nativeNotify, onOpenChat, nativeInfo } from './native.js';
+import { StatusStore, statusSection, openStatusSheet } from './status.js';
 import { OfficialView, OFFICIAL_ID, officialName, officialAvatar, officialBanner, verifiedBadge } from './official.js';
 
 const root = document.getElementById('app');
@@ -120,6 +121,8 @@ class App {
     this.subscribe();
     this.startPresence();
     await this.loadChats();
+    this.status = new StatusStore(this);
+    this.status.load(true);
     onOpenChat((chat) => this.openFromNotification(chat));
     if (isNative) this.autoNativePush();
     this.sb.rpc('mark_delivered', { p_chat: null });
@@ -143,6 +146,7 @@ class App {
     this.view?.destroy(); this.view = null;
     this.calls?.destroy(); this.calls = null;
     this.p2p?.destroy(); this.p2p = null;
+    this.status = null;
     for (const ch of this.subs) this.sb.removeChannel(ch);
     this.subs = [];
     this.intervals.forEach(clearInterval); this.intervals = [];
@@ -480,7 +484,8 @@ class App {
         const hidden = this.prefs.isHidden(row.chat_id);
         if (!hidden) this.blip();
         const name = hidden ? CONFIG.APP_NAME : c ? this.chatName(c) : t('New message');
-        const body = hidden ? t('New message') : d.payload?.t ? (c?.is_group ? this.nameOf(row.sender_id) + ': ' : '') + d.payload.t.slice(0, 80) : mediaLabel(row.kind);
+        const sysLine = d.payload?.sys ? this.groupNoticeText(d.payload.sys, row.sender_id) : '';
+        const body = hidden ? t('New message') : sysLine || (d.payload?.t ? (c?.is_group ? this.nameOf(row.sender_id) + ': ' : '') + d.payload.t.slice(0, 80) : mediaLabel(row.kind));
         this.notify(name, body, row.chat_id);
       }
     }
@@ -781,7 +786,15 @@ class App {
   // ---------------------------------------------------------------- tabs (mobile)
   showTab(tab) {
     if (tab === this.tab && tab === 'chats') { this.listEl.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+    const order = ['updates', 'calls', 'chats', 'you'];
+    const dir = Math.sign(order.indexOf(tab) - order.indexOf(this.tab));
     this.tab = tab; this.shell.dataset.tab = tab;
+    // Section switch: the new content slides in from the side of its tab (like the app).
+    if (dir && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const pane = this.shell.querySelector('.pane-list');
+      pane?.style.setProperty('--tab-dir', String(dir));
+      pane?.classList.remove('tab-enter'); void pane?.offsetWidth; pane?.classList.add('tab-enter');
+    }
     this.mTitle.textContent = { chats: t('Chats'), updates: t('Updates'), calls: t('Calls'), you: t('You') }[tab];
     if (tab === 'calls') { localStorage.setItem('hush.callsSeen', String(Date.now())); }
     if (tab !== 'chats') this.renderTabBody();
@@ -794,18 +807,94 @@ class App {
     const tab = (id, ic, label, badge) => h('button', { class: 'tab' + (this.tab === id ? ' active' : ''), type: 'button', role: 'tab', 'aria-selected': String(this.tab === id), onclick: () => { haptic(4); this.showTab(id); } },
       h('span', { class: 'tab-ic' }, typeof ic === 'string' ? icon(ic, 25) : ic, badge ? h('span', { class: 'tbadge' }, badge > 99 ? '99+' : String(badge)) : null),
       h('span', { class: 'tab-label' }, label));
+    if (!this.tabPill) {
+      this.tabPill = h('span', { class: 'tab-pill', 'aria-hidden': 'true' });
+      this.bindTabDrag();
+      addEventListener('resize', () => this.moveTabPill(true));
+    }
     this.tabbar.replaceChildren(
-      tab('updates', 'updates', t('Updates'), this.officialUnread()),
+      this.tabPill,
+      tab('updates', 'updates', t('Updates'), this.officialUnread() + (this.tab === 'updates' ? 0 : this.status?.unseenPeople() || 0)),
       tab('calls', 'phone', t('Calls'), this.missedCalls()),
       tab('chats', 'chat', t('Chats'), unread),
       tab('you', avatar(this.myName(), this.avatarUrl(this.profile), 27, 'tab-av'), t('You')));
+    this.moveTabPill();
+  }
+
+  /** Liquid-glass selector (port of the app's glass_nav): the leading edge runs
+   *  ahead (easeOutCubic), the trailing edge catches up with a soft overshoot
+   *  (easeOutBack), and the drop bulges a little while it moves. */
+  moveTabPill(instant = false) {
+    const pill = this.tabPill, bar = this.tabbar; if (!pill || !bar) return;
+    const tabs = [...bar.querySelectorAll('.tab')]; if (!tabs.length) return;
+    const to = Math.max(0, ['updates', 'calls', 'chats', 'you'].indexOf(this.tab));
+    const place = (l, r, bulge = 0) => {
+      const a = tabs[0], tw = a.offsetWidth + 2;
+      if (!a.offsetWidth) return false;
+      pill.style.left = (a.offsetLeft + l * tw) + 'px';
+      pill.style.width = ((r - l) * tw - 2) + 'px';
+      pill.style.transform = `scaleY(${1 + bulge * 0.08})`;
+      const over = Math.max(0, Math.min(tabs.length - 1, Math.round((l + r) / 2 - 0.5)));
+      tabs.forEach((el, i) => el.classList.toggle('under', i === over));
+      return true;
+    };
+    cancelAnimationFrame(this.pillRaf);
+    const from = this.pillAt ?? to;
+    if (instant || from === to || this.pillDrag != null || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      if (this.pillDrag == null) { this.pillAt = to; place(to, to + 1); }
+      return;
+    }
+    const outCubic = (x) => 1 - Math.pow(1 - x, 3);
+    const outBack = (x) => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); };
+    const iv = (x, a, b, f) => f(Math.min(1, Math.max(0, (x - a) / (b - a))));
+    const d = to - from, t0 = performance.now(), dur = 560;
+    const step = (now) => {
+      const k = Math.min(1, (now - t0) / dur);
+      const lead = iv(k, 0, 0.72, outCubic), trail = iv(k, 0.12, 1, outBack);
+      let l, r;
+      if (d >= 0) { r = from + 1 + d * lead; l = from + d * trail; } else { l = from + d * lead; r = from + 1 + d * trail; }
+      if (r - l < 0.62) { const m = (l + r) / 2; l = m - 0.31; r = m + 0.31; }
+      this.pillAt = (l + r) / 2 - 0.5;
+      place(l, r, Math.sin(Math.PI * k));
+      if (k < 1) this.pillRaf = requestAnimationFrame(step); else { this.pillAt = to; place(to, to + 1); }
+    };
+    this.pillRaf = requestAnimationFrame(step);
+  }
+
+  /** Drag the selector with a finger; it snaps to the nearest tab (like the app). */
+  bindTabDrag() {
+    const bar = this.tabbar; let x0 = 0, at0 = 0, moved = false;
+    const order = ['updates', 'calls', 'chats', 'you'];
+    bar.addEventListener('pointerdown', (e) => { x0 = e.clientX; at0 = this.pillAt ?? order.indexOf(this.tab); moved = false; this.pillDragging = true; });
+    bar.addEventListener('pointermove', (e) => {
+      if (!this.pillDragging) return;
+      const tw = (bar.querySelector('.tab')?.offsetWidth || 80) + 2, dx = e.clientX - x0;
+      if (!moved && Math.abs(dx) < 10) return;
+      moved = true; this.pillDrag = Math.max(-0.15, Math.min(order.length - 0.85, at0 + dx / tw));
+      const tabs = [...bar.querySelectorAll('.tab')], a = tabs[0];
+      this.tabPill.style.left = (a.offsetLeft + this.pillDrag * tw) + 'px';
+      this.tabPill.style.width = (tw - 2) + 'px';
+      this.tabPill.style.transform = 'scaleY(1.08)';
+    });
+    const end = () => {
+      if (!this.pillDragging) return; this.pillDragging = false;
+      if (!moved || this.pillDrag == null) { this.pillDrag = null; return; }
+      const target = Math.max(0, Math.min(order.length - 1, Math.round(this.pillDrag)));
+      this.pillAt = this.pillDrag; this.pillDrag = null; moved = false;
+      this.pillDragSuppress = true; setTimeout(() => { this.pillDragSuppress = false; }, 60);
+      haptic(4);
+      if (order[target] === this.tab) this.moveTabPill(); else this.showTab(order[target]);
+    };
+    bar.addEventListener('pointerup', end); bar.addEventListener('pointercancel', end);
+    bar.addEventListener('click', (e) => { if (this.pillDragSuppress) e.stopPropagation(); }, true);
   }
 
   renderTabBody() {
     const b = this.tabBody; if (!b) return;
     if (this.tab === 'updates') {
       const list = this.announcements;
-      b.replaceChildren(h('div', { class: 'tab-sec' },
+      this.status?.load();
+      b.replaceChildren(statusSection(this), h('div', { class: 'tab-sec' },
         h('h3', { class: 'sec-h' }, t('Announcements')),
         list.length ? list.map((a) => h('button', { class: 'upd-card' + (a.is_read ? '' : ' unread'), type: 'button', onclick: () => this.openChat(OFFICIAL_ID) },
           officialAvatar(44),
@@ -830,6 +919,16 @@ class App {
     }
   }
 
+  /** Status store changed: redraw the Updates tab (if shown) and the tab badge. */
+  onStatusChange() {
+    if (this.tab === 'updates' && this.tabBody && innerWidth <= 768) {
+      const keep = this.tabBody.scrollTop;
+      this.renderTabBody();
+      this.tabBody.scrollTop = keep;
+    }
+    this.renderTabbar();
+  }
+
   callLog() { try { return JSON.parse(localStorage.getItem('hush.calls.' + this.me.id) || '[]'); } catch { return []; } }
   missedCalls() {
     const seen = +(localStorage.getItem('hush.callsSeen') || 0);
@@ -842,6 +941,7 @@ class App {
       ['users', t('New group'), () => this.newGroup()],
       ['archive', archivedN ? t('Archived ({n})', { n: archivedN }) : t('Archived'), () => { this.showTab('chats'); this.showArchived = true; this.renderChatList(); }],
       ['star', t('Starred messages'), () => this.showStarred()],
+      innerWidth > 768 && ['updates', t('Status'), () => openStatusSheet(this)],
       [document.documentElement.dataset.theme === 'light' ? 'moon' : 'sun', document.documentElement.dataset.theme === 'light' ? t('Dark mode') : t('Light mode'), () => this.toggleTheme()],
       ['settings', t('Settings'), () => this.openSettings()],
     ], { anchor });
@@ -984,6 +1084,7 @@ class App {
     let preview;
     if (last.deleted_at) preview = '🚫 ' + t('This message was deleted');
     else if (c.lastErr) preview = '🔒 ' + t('Encrypted message');
+    else if (c.lastPayload?.sys && this.groupNoticeText(c.lastPayload.sys, last.sender_id)) return this.groupNoticeText(c.lastPayload.sys, last.sender_id);
     else preview = (c.lastPayload?.t || (c.lastPayload?.m?.name && last.kind === 'doc' ? '📄 ' + c.lastPayload.m.name : mediaLabel(last.kind)));
     if (c.is_group && last.sender_id) preview = `${last.sender_id === this.me.id ? t('You') : this.nameOf(last.sender_id).split(' ')[0]}: ${preview}`;
     return preview;
@@ -1357,6 +1458,84 @@ class App {
       h('div', { class: 'row-end' }, go)));
   }
 
+  // ---------------------------------------------------------------- group admins (WhatsApp rules)
+  // Server side: supabase/migrations/2026-12-22-groups-status.sql. Same rules
+  // as app_flutter/lib/data/group_rules.dart: the creator is the first admin
+  // and can't be removed or dismissed; admins add, remove, make / dismiss
+  // admins; anyone can leave. Notices travel as normal encrypted 'text'
+  // messages {t: fallback, sys: {a, u}} so older clients show the fallback.
+
+  /** Line shown for a group notice (port of GroupSys.line), '' when unknown. */
+  groupNoticeText(sys, sender) {
+    if (!sys || typeof sys.a !== 'string') return '';
+    const nm = (id) => (id === this.me?.id ? t('You') : this.nameOf(id));
+    const a = nm(sender), b = typeof sys.u === 'string' ? nm(sys.u) : '';
+    switch (sys.a) {
+      case 'added': return t('{a} added {b}', { a, b });
+      case 'removed': return t('{a} removed {b}', { a, b });
+      case 'left': return t('{a} left', { a });
+      case 'admin': return t('{a} made {b} an admin', { a, b });
+      case 'unadmin': return t('{a} dismissed {b} as admin', { a, b });
+      default: return '';
+    }
+  }
+
+  /** {creator, admins: Set, isAdmin} from the server, or null before the SQL update. */
+  async groupMeta(chatId) {
+    const { data, error } = await this.sb.rpc('vayro_group_meta', { p_chat: chatId });
+    if (error || !data || typeof data !== 'object') { if (error) console.warn('group meta', error.message); return null; }
+    return { creator: data.creator || null, admins: new Set((data.admins || []).map(String)), isAdmin: data.is_admin === true };
+  }
+
+  async sendGroupNotice(chatId, a, u, fallback) {
+    this.memberCache.delete(chatId);
+    await this.send(chatId, 'text', { t: fallback, sys: u ? { a, u } : { a } });
+  }
+
+  groupErr(e) {
+    const s = e?.message || String(e);
+    if (/only group admins/.test(s)) return t('Only group admins can do that');
+    if (/creator/.test(s)) return t('The group creator can’t be removed or dismissed');
+    if (/PGRST202|Could not find the function/.test(s + (e?.code || ''))) return t('This needs a server update (the owner runs the Supabase SQL).');
+    return s;
+  }
+
+  /** Each returns an error to show, or null. */
+  async groupAdd(chatId, ids) {
+    const { error } = await this.sb.rpc('vayro_group_add', { p_chat: chatId, p_users: ids });
+    if (error) return this.groupErr(error);
+    for (const id of ids) await this.sendGroupNotice(chatId, 'added', id, t('{a} added {b}', { a: this.myName(), b: this.nameOf(id) }));
+    await this.loadChats();
+    return null;
+  }
+  async groupRemove(chatId, uid) {
+    // Tell the group first, while the removed person can still read it.
+    await this.sendGroupNotice(chatId, 'removed', uid, t('{a} removed {b}', { a: this.myName(), b: this.nameOf(uid) }));
+    const { error } = await this.sb.rpc('vayro_group_remove', { p_chat: chatId, p_user: uid });
+    this.memberCache.delete(chatId);
+    if (error) return this.groupErr(error);
+    await this.loadChats();
+    return null;
+  }
+  async groupSetAdmin(chatId, uid, admin) {
+    const { error } = await this.sb.rpc('vayro_group_set_admin', { p_chat: chatId, p_user: uid, p_admin: admin });
+    if (error) return this.groupErr(error);
+    const b = this.nameOf(uid), a = this.myName();
+    await this.sendGroupNotice(chatId, admin ? 'admin' : 'unadmin', uid, admin ? t('{a} made {b} an admin', { a, b }) : t('{a} dismissed {b} as admin', { a, b }));
+    return null;
+  }
+  async groupLeave(chatId) {
+    await this.sendGroupNotice(chatId, 'left', null, t('{a} left', { a: this.myName() }));
+    const { error } = await this.sb.rpc('vayro_group_leave', { p_chat: chatId });
+    if (error) return this.groupErr(error);
+    this.memberCache.delete(chatId);
+    if (this.view?.chat.id === chatId) this.closeChat();
+    this.chats.delete(chatId);
+    this.renderChatList(); this.updateTitle();
+    this.loadChats();
+    return null;
+  }
+
   // ---------------------------------------------------------------- SETTINGS
   async openSettings() {
     if (innerWidth <= 768 && this.shell && !this.view) { this.showTab('you'); return; }
@@ -1385,6 +1564,7 @@ class App {
       item('user', t('Edit profile'), () => { close(); this.renderProfileEdit(); }),
       this.me.email ? item('key', t('Change password'), () => this.changePassword()) : null,
       item('star', t('Starred messages'), () => { close(); this.showStarred(); }),
+      item('users', t('New group'), () => { close(); this.newGroup(); }),
       item('archive', t('Archived chats'), () => { close(); this.showTab('chats'); this.showArchived = true; this.renderChatList(); }),
       h('h4', { class: 'set-h' }, t('Privacy')),
       item('eyeOff', t('Hidden chats'), () => { close(); this.setupLock(!this.prefs.lock); }, h('small', null, this.prefs.lock ? (this.prefs.lock.kind === 'pin' ? t('PIN set — change') : t('Password set — change')) : t('Set PIN'))),

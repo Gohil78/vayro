@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,7 +12,9 @@ import 'package:provider/provider.dart';
 import '../calls/call_screen.dart';
 import '../config.dart';
 import '../data/chat_controller.dart';
+import '../data/group_rules.dart';
 import '../data/models.dart';
+import '../data/p2p.dart';
 import '../data/vayro_app.dart';
 import '../i18n/i18n.dart';
 import '../util/format.dart';
@@ -46,6 +50,9 @@ class _ChatScreenState extends State<ChatScreen> {
   bool _recording = false;
   bool _closing = false;
   bool _showJump = false;
+
+  /// Height of the floating composer (the message list keeps room for it).
+  double _composerH = 64;
 
   /// Message briefly highlighted after a jump (search, quoted reply).
   String? _flash;
@@ -115,8 +122,8 @@ class _ChatScreenState extends State<ChatScreen> {
     if (_scroll.hasClients) _scroll.animateTo(0, duration: const Duration(milliseconds: 200), curve: Curves.easeOut);
   }
 
-  Future<void> _attach() async {
-    final choice = await actionSheet<String>(context, [
+  Future<void> _attach([String? preset]) async {
+    final choice = preset ?? await actionSheet<String>(context, [
       SheetAction('photos', Icons.photo_library_outlined, t('Photos')),
       SheetAction('camera', Icons.photo_camera_outlined, t('Camera')),
       SheetAction('video', Icons.videocam_outlined, t('Video')),
@@ -124,23 +131,24 @@ class _ChatScreenState extends State<ChatScreen> {
     ]);
     if (choice == null || !mounted) return;
     final caption = _input.text.trim();
-    final files = <(String, Future<int?> Function(), Future<Uint8List> Function())>[];
+    // (name, size, bytes, a real file path for phone-to-phone sending)
+    final files = <(String, Future<int?> Function(), Future<Uint8List> Function(), Future<String> Function())>[];
     final picker = ImagePicker();
     try {
       switch (choice) {
         case 'photos':
           for (final x in await picker.pickMultiImage(maxWidth: 1600, maxHeight: 1600, imageQuality: 82)) {
-            files.add((x.name, () async => x.length(), x.readAsBytes));
+            files.add((x.name, () async => x.length(), x.readAsBytes, () async => x.path));
           }
         case 'camera':
           final x = await picker.pickImage(source: ImageSource.camera, maxWidth: 1600, maxHeight: 1600, imageQuality: 82);
-          if (x != null) files.add((x.name, () async => x.length(), x.readAsBytes));
+          if (x != null) files.add((x.name, () async => x.length(), x.readAsBytes, () async => x.path));
         case 'video':
           final x = await picker.pickVideo(source: ImageSource.gallery);
-          if (x != null) files.add((x.name, () async => x.length(), x.readAsBytes));
+          if (x != null) files.add((x.name, () async => x.length(), x.readAsBytes, () async => x.path));
         case 'doc':
           for (final f in await FilePicker.pickFiles()) {
-            files.add((f.name, f.length, f.readAsBytes));
+            files.add((f.name, f.length, f.readAsBytes, () => localFileOf(f.path, f.name, f.readAsByteStream)));
           }
       }
     } catch (e) {
@@ -150,10 +158,21 @@ class _ChatScreenState extends State<ChatScreen> {
     if (files.isEmpty) return;
     final big = <String>[];
     var first = true;
-    for (final (name, length, read) in files) {
+    for (final (name, length, read, path) in files) {
       final size = await length();
       if (size != null && size > VayroConfig.maxUploadBytes) {
-        big.add('$name (${fmtSize(size)})');
+        if (widget.chat.isGroup || widget.chat.peerId == null) {
+          big.add('$name (${fmtSize(size)})');
+          continue;
+        }
+        try {
+          if (first && caption.isNotEmpty) _input.clear();
+          await _c.sendBig(name: name, path: await path(), size: size, caption: first ? caption : '');
+          first = false;
+          if (mounted) toast(context, t('Big file: it goes directly phone-to-phone while both of you are online.'));
+        } catch (e) {
+          if (mounted) toast(context, t('Could not send {name}', {'name': name}));
+        }
         continue;
       }
       try {
@@ -171,8 +190,8 @@ class _ChatScreenState extends State<ChatScreen> {
       await showDialog<void>(
         context: context,
         builder: (c) => AlertDialog(
-          title: Text(t('File too big for the app')),
-          content: Text('${big.join(', ')}\n\n${t('Files over {n} MB go directly phone-to-phone. That isn’t in the app yet — send big files from the Vayro website for now.', {'n': VayroConfig.maxUploadMb})}'),
+          title: Text(t('File too big')),
+          content: Text('${big.join(', ')}\n\n${t('Files over {n} MB go directly phone-to-phone, in one-to-one chats only.', {'n': VayroConfig.maxUploadMb})}'),
           actions: [TextButton(onPressed: () => Navigator.pop(c), child: Text(t('OK')))],
         ),
       );
@@ -235,7 +254,7 @@ class _ChatScreenState extends State<ChatScreen> {
     final hasText = ((m.payload?['t'] as String?) ?? '').isNotEmpty;
     final star = _c.starred(m);
     final items = m.failed
-        ? [SheetAction(_M.retry, Icons.refresh_rounded, t('Retry')), SheetAction(_M.delMe, Icons.delete_outline_rounded, t('Delete'), danger: true)]
+        ? [SheetAction(_M.retry, Icons.refresh_rounded, t('Resend')), SheetAction(_M.delMe, Icons.delete_outline_rounded, t('Delete'), danger: true)]
         : [
             if (!dead && !m.pending) SheetAction(_M.reply, Icons.reply_rounded, t('Reply')),
             if (!dead && hasText) SheetAction(_M.copy, Icons.copy_rounded, t('Copy')),
@@ -513,7 +532,7 @@ class _ChatScreenState extends State<ChatScreen> {
                             : ListView.builder(
                                 controller: _scroll,
                                 reverse: true,
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                                padding: EdgeInsets.fromLTRB(8, 8, 8, 8 + _composerH),
                                 itemCount: items.length + extra + (c.loadingOlder ? 1 : 0) + (c.hasMore ? 0 : 1),
                                 itemBuilder: (_, i) {
                                   if (hasDraft && i == 0) return _DraftBubble(text: c.draft!);
@@ -525,6 +544,11 @@ class _ChatScreenState extends State<ChatScreen> {
                                   final it = items[items.length - 1 - j];
                                   if (it is DateTime) return _DaySep(day: it);
                                   final (m, start) = it as (ChatMessage, bool);
+                                  final sys = m.deleted || m.row['deleted_at'] != null ? null : GroupSys.of(m.payload);
+                                  if (sys != null) {
+                                    final line = GroupSys.line(sys, m.senderId, (id) => id == app.uid ? t('You') : app.nameOf(id), t);
+                                    if (line.isNotEmpty) return _SysLine(key: _keyFor(m.id), text: line);
+                                  }
                                   final flash = _flash == m.id;
                                   return AnimatedContainer(
                                     key: _keyFor(m.id),
@@ -540,6 +564,7 @@ class _ChatScreenState extends State<ChatScreen> {
                                       onLongPress: () => _menu(m),
                                       onReactions: () => _reactionInfo(m),
                                       onQuoteTap: m.row['reply_to'] == null ? null : () => _jumpTo(m.row['reply_to'] as String?),
+                                      onFailedTap: () => _menu(m),
                                     ),
                                   );
                                 },
@@ -548,7 +573,7 @@ class _ChatScreenState extends State<ChatScreen> {
                   if (_showJump)
                     Positioned(
                       right: 12,
-                      bottom: 12,
+                      bottom: 12 + _composerH,
                       child: Material(
                         color: Theme.of(context).colorScheme.surfaceContainerHighest,
                         shape: const CircleBorder(),
@@ -560,17 +585,38 @@ class _ChatScreenState extends State<ChatScreen> {
                         ),
                       ),
                     ),
+                  // Floating composer: the chat shows through it (light glass blur).
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    child: _Measure(
+                      onSize: (sz) {
+                        if (mounted && (sz.height - _composerH).abs() > .5) setState(() => _composerH = sz.height);
+                      },
+                      child: ClipRect(
+                        child: BackdropFilter(
+                          filter: ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+                          child: Container(
+                            color: Theme.of(context).scaffoldBackgroundColor.withValues(alpha: .18),
+                            child: Column(mainAxisSize: MainAxisSize.min, children: [
+                              if (c.peerBlocked)
+                                _blockedBar(c)
+                              else ...[
+                                if (c.editing != null) _editBar(c) else if (c.replyTo != null) _replyBar(c),
+                                if (_recording)
+                                  VoiceRecorderBar(onDone: _sendVoice, onCancel: () => setState(() => _recording = false))
+                                else
+                                  _composer(c),
+                              ],
+                            ]),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                 ]),
               ),
-              if (c.peerBlocked)
-                _blockedBar(c)
-              else ...[
-                if (c.editing != null) _editBar(c) else if (c.replyTo != null) _replyBar(c),
-                if (_recording)
-                  VoiceRecorderBar(onDone: _sendVoice, onCancel: () => setState(() => _recording = false))
-                else
-                  _composer(c),
-              ],
             ]),
           ),
         );
@@ -660,47 +706,131 @@ class _ChatScreenState extends State<ChatScreen> {
         },
       );
 
+  /// WhatsApp (iOS) composer: round "+" button, a pill text field with the
+  /// sticker / emoji button inside, a camera button, and a round green mic /
+  /// send button. No solid bar behind it: the chat shows through a light blur.
   Widget _composer(ChatController c) {
     final has = _input.text.trim().isNotEmpty;
     final editing = c.editing != null;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(6, 4, 6, 8),
-      child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-        if (!editing) IconButton(tooltip: t('Attach'), icon: const Icon(Icons.add_rounded), onPressed: _attach),
-        Expanded(
-          child: TextField(
-            controller: _input,
-            focusNode: _focus,
-            minLines: 1,
-            maxLines: 6,
-            textCapitalization: TextCapitalization.sentences,
-            onChanged: (v) {
-              c.userTyped();
-              c.draftChanged(v);
-            },
-            decoration: InputDecoration(
-              hintText: t('Message'),
-              isDense: true,
-              prefixIcon: IconButton(tooltip: t('Emoji'), icon: const Icon(Icons.emoji_emotions_outlined), onPressed: _emoji),
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none),
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final fieldBg = dark ? const Color(0xE61C1C1E) : const Color(0xF2FFFFFF);
+    final iconC = dark ? Colors.white : const Color(0xFF1C1C1E);
+    Widget round(IconData ic, String tip, VoidCallback onTap, {Color? bg, Color? fg, double size = 40}) => Semantics(
+          button: true,
+          label: tip,
+          child: Material(
+            color: bg ?? fieldBg,
+            shape: const CircleBorder(),
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: onTap,
+              child: SizedBox(width: size, height: size, child: Icon(ic, color: fg ?? iconC, size: size * .55)),
             ),
+          ),
+        );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+        if (!editing) ...[
+          round(Icons.add_rounded, t('Attach'), _attach),
+          const SizedBox(width: 6),
+        ],
+        Expanded(
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 40),
+            decoration: BoxDecoration(
+              color: fieldBg,
+              borderRadius: BorderRadius.circular(22),
+              border: Border.all(color: context.vc.stroke),
+            ),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+              Expanded(
+                child: TextField(
+                  controller: _input,
+                  focusNode: _focus,
+                  minLines: 1,
+                  maxLines: 6,
+                  textCapitalization: TextCapitalization.sentences,
+                  onChanged: (v) {
+                    c.userTyped();
+                    c.draftChanged(v);
+                  },
+                  style: const TextStyle(fontSize: 16),
+                  decoration: InputDecoration(
+                    hintText: t('Message'),
+                    isDense: true,
+                    filled: false,
+                    contentPadding: const EdgeInsets.fromLTRB(16, 10, 4, 10),
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: t('Emoji'),
+                visualDensity: VisualDensity.compact,
+                icon: Icon(Icons.emoji_emotions_outlined, color: context.vc.muted),
+                onPressed: _emoji,
+              ),
+            ]),
           ),
         ),
         const SizedBox(width: 6),
+        if (!has && !editing) ...[
+          round(Icons.photo_camera_outlined, t('Camera'), () => _attach('camera'), bg: Colors.transparent),
+          const SizedBox(width: 2),
+        ],
         if (has || editing)
-          IconButton.filled(tooltip: t('Send'), onPressed: _send, icon: Icon(editing ? Icons.check_rounded : Icons.send_rounded))
+          round(editing ? Icons.check_rounded : Icons.send_rounded, t('Send'), _send, bg: const Color(0xFF25D366), fg: Colors.white, size: 44)
         else
-          IconButton.filled(
-            tooltip: t('Record voice note'),
-            onPressed: () {
-              _focus.unfocus();
-              setState(() => _recording = true);
-            },
-            icon: const Icon(Icons.mic_none_rounded),
-          ),
+          round(Icons.mic_none_rounded, t('Record voice note'), () {
+            _focus.unfocus();
+            setState(() => _recording = true);
+          }, bg: const Color(0xFF25D366), fg: Colors.white, size: 44),
       ]),
     );
   }
+}
+
+/// Reports its child's size after layout (the floating composer's height).
+class _Measure extends SingleChildRenderObjectWidget {
+  const _Measure({required this.onSize, super.child});
+  final ValueChanged<Size> onSize;
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderMeasure(onSize);
+  @override
+  void updateRenderObject(BuildContext context, _RenderMeasure renderObject) => renderObject.onSize = onSize;
+}
+
+class _RenderMeasure extends RenderProxyBox {
+  _RenderMeasure(this.onSize);
+  ValueChanged<Size> onSize;
+  Size? _last;
+  @override
+  void performLayout() {
+    super.performLayout();
+    if (size != _last) {
+      _last = size;
+      final s = size;
+      WidgetsBinding.instance.addPostFrameCallback((_) => onSize(s));
+    }
+  }
+}
+
+/// A group notice ("Ravi added Mira", "Mira left"): a small centred line.
+class _SysLine extends StatelessWidget {
+  const _SysLine({super.key, required this.text});
+  final String text;
+  @override
+  Widget build(BuildContext context) => Center(
+        child: Container(
+          margin: const EdgeInsets.symmetric(vertical: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+          decoration: BoxDecoration(color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: .9), borderRadius: BorderRadius.circular(10)),
+          child: Text(text, textAlign: TextAlign.center, style: TextStyle(fontSize: 12.5, color: context.vc.muted)),
+        ),
+      );
 }
 
 /// The other person's live typing preview: a faded bubble (website: .draft-bubble).

@@ -6,6 +6,19 @@ current app version (from `app_flutter/pubspec.yaml`) into the GitHub release `l
 and the app shows it under "What's new" when it offers the update.
 Keep the heading format `## X.Y.Z` (the date after it is optional).
 
+## 1.0.7 — 2026-12-22
+
+- Big files (over 50 MB) can now be sent and received in the app too, directly phone-to-phone (works with the website), with progress, pause, resume and cancel.
+- Status in the Updates tab: post text (with a colour), photo or video for 24 hours; your contacts see it with green rings; see who viewed your status; delete it.
+- Groups: the creator is admin; admins add and remove members and make or dismiss admins; anyone can exit the group ("X left").
+- A message that failed to send: tap it (red ⓘ) → Resend or Delete.
+- Photos in chats are smaller, like WhatsApp, with the time on the photo.
+- New WhatsApp-style message bar: round +, rounded text box with the emoji button, camera, round green mic / send, and the chat shows behind it.
+- Website: same message bar, short messages keep the time on the same line, smooth sliding tab bar, Status (Updates tab; "Status" in the ⋯ menu on a computer), WhatsApp-style group info (add / remove members, admins, exit, mute, clear chat) and Resend.
+- Group notices ("Ravi added Mira", "Mira left") show as a small centred line in the chat and in the chat list, in the app and on the website.
+
+ગુજરાતી: હવે ઍપમાં 50 MB થી મોટી ફાઇલ મોકલો-મેળવો, સ્ટેટસ (24 કલાક), ગ્રુપ ઍડમિન, ન ગયેલા મેસેજ માટે "ફરી મોકલો", નાના ફોટા અને WhatsApp જેવો મેસેજ બાર.
+
 ## 1.0.6 — 2026-12-21
 
 - The app now tells you when a new version is ready: "Update available" in the You tab, with what's new and an Update button that downloads and installs it.

@@ -76,12 +76,12 @@ class MediaStore {
   /// Uses dart:io so each chunk is flushed to the socket before progress moves.
   /// Never hangs: connecting, each chunk and the server's answer have time
   /// limits, and every failure is an [UploadFailure] with a reason to show.
-  static Future<void> upload(SupabaseClient sb, String path, Uint8List data, void Function(double)? onProgress) async {
+  static Future<void> upload(SupabaseClient sb, String path, Uint8List data, void Function(double)? onProgress, {String bucket = 'media'}) async {
     final hc = HttpClient()
       ..connectionTimeout = const Duration(seconds: 20)
       ..idleTimeout = const Duration(seconds: 30);
     try {
-      final rq = await hc.postUrl(Uri.parse('${VayroConfig.supabaseUrl}/storage/v1/object/media/$path')).timeout(const Duration(seconds: 25));
+      final rq = await hc.postUrl(Uri.parse('${VayroConfig.supabaseUrl}/storage/v1/object/$bucket/$path')).timeout(const Duration(seconds: 25));
       _headers(sb).forEach(rq.headers.set);
       rq.headers.set('x-upsert', 'false');
       rq.headers.contentType = ContentType('application', 'octet-stream');
@@ -125,10 +125,10 @@ class MediaStore {
   }
 
   /// Download ciphertext from `media/<path>` with progress. Throws 'expired' when gone.
-  static Future<Uint8List> download(SupabaseClient sb, String path, void Function(double)? onProgress) async {
+  static Future<Uint8List> download(SupabaseClient sb, String path, void Function(double)? onProgress, {String bucket = 'media'}) async {
     final client = http.Client();
     try {
-      final req = http.Request('GET', Uri.parse('${VayroConfig.supabaseUrl}/storage/v1/object/authenticated/media/$path'));
+      final req = http.Request('GET', Uri.parse('${VayroConfig.supabaseUrl}/storage/v1/object/authenticated/$bucket/$path'));
       req.headers.addAll(_headers(sb));
       final res = await client.send(req).timeout(const Duration(seconds: 30));
       if (res.statusCode == 400 || res.statusCode == 404) throw const MediaExpired();
