@@ -4,7 +4,7 @@ Paste this whole file to the next engineer / AI.
 
 ## Context
 - Repo: https://github.com/Gohil78/vayro (public). Commit as `Gohil78 <355988507+Gohil78@users.noreply.github.com>`.
-- Branches: work on a new `feature/**` branch from `main`. Merge to `main` with a PR once CI is green. 1.0.6 = PR #5; 1.0.7 = branch `feature/whatsapp-parity-2` (see the progress log for its PR).
+- Branches: work on a new `feature/**` branch from `main`. Merge to `main` with a PR once CI is green. 1.0.6 = PR #5; 1.0.7 = PR #6 (branch `feature/whatsapp-parity-2`), merged @ b1f35d7.
 - Web app at the repo root (`index.html`, `css/app.css`, `js/*.js`), served by GitHub Pages: https://gohil78.github.io/vayro/
 - Android app: `app_flutter/` (Flutter 3.50.3, `material_ui` package instead of flutter/material). UI in `lib/ui/`, state in `lib/data/vayro_app.dart`, calls in `lib/calls/`.
 - Supabase project ref `etgfticjyybdmqpduwif`. SQL must be idempotent and also appended to `supabase/vayro-setup.sql`.
@@ -40,3 +40,4 @@ See the "Progress log" below (newest last). Anything not marked done there is st
   - Tests: `app_flutter/test/status_interop_test.dart` + `test/js/status.mjs` (web ⇄ app status encryption, both ways). Local: `flutter analyze` clean, `flutter test` 88 passed; `node --check` on all JS; jsdom smoke test of status section / viewer / text editor / group info (scratch, not committed).
   - **Owner must still run** `supabase/migrations/2026-12-22-groups-status.sql` (also in `supabase/vayro-setup.sql`) in the Supabase SQL editor. Until then: no Status (both clients show the note), no group admin actions or Exit group (read-only member list).
   - Next: run the SQL; real-phone tests (status app ⇄ web, group add/remove/admin/exit, big files between two phones, calls); then the PARITY.md "Still different" list.
+  - Done: CI green on push (run 51033587320) and PR (51033793302); PR #6 merged (merge commit b1f35d7); main run 51034948363 published release `latest` = "Vayro Android 1.0.7" with `vayro.apk` (https://github.com/Gohil78/vayro/releases/download/latest/vayro.apk); Pages deploy succeeded and serves sw.js `hush-v3.3.0` and js/status.js.
