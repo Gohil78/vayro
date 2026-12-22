@@ -23,6 +23,7 @@ import 'chat_search.dart';
 import 'pick_chats_screen.dart';
 import 'profile_screen.dart';
 import 'settings_screen.dart';
+import 'status_screens.dart';
 import 'theme.dart';
 import 'widgets/common.dart';
 import 'widgets/emoji_data.dart';
@@ -460,7 +461,15 @@ class _ChatScreenState extends State<ChatScreen> {
             title: InkWell(
               onTap: () => openProfile(context, c.chat, fromChat: true),
               child: Row(children: [
-                Avatar(name: c.title, url: app.avatarUrl(peer), id: c.chat.isGroup ? c.chat.id : c.chat.peerId, size: 38, group: c.chat.isGroup),
+                if (c.chat.isGroup)
+                  Avatar(name: c.title, url: null, id: c.chat.id, size: 38, group: true)
+                else
+                  // Tap the photo: their status when they have one, else the profile.
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => tapAvatar(context, c.chat.peerId, () => openProfile(context, c.chat, fromChat: true)),
+                    child: RingAvatar(userId: c.chat.peerId, name: c.title, url: app.avatarUrl(peer), size: 38),
+                  ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

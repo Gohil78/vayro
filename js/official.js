@@ -10,8 +10,18 @@ export const OFFICIAL_ID = 'official';
 export const officialName = () => t('{app} Official', { app: CONFIG.APP_NAME });
 
 /** Small verified tick shown next to the official name. */
+// Same badge as the app (Material "verified", blue #53BDEB with a white
+// check, like WhatsApp's): a scalloped seal, never a plain black circle.
+const SEAL = 'M23 12l-2.44-2.79.34-3.69-3.61-.82-1.89-3.2L12 2.96 8.6 1.5 6.71 4.69 3.1 5.5l.34 3.7L1 12l2.44 2.79-.34 3.7 3.61.82L8.6 22.5l3.4-1.47 3.4 1.46 1.89-3.19 3.61-.82-.34-3.69L23 12z';
+const CHECK = 'M10.09 16.72l-3.8-3.81 1.48-1.48 2.32 2.33 5.85-5.87 1.48 1.48-7.33 7.35z';
 export function verifiedBadge(size = 16) {
-  return h('span', { class: 'verified', title: t('Verified · official account'), 'aria-label': t('Verified') }, icon('check', size - 4));
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('width', size); svg.setAttribute('height', size); svg.setAttribute('aria-hidden', 'true');
+  const a = document.createElementNS(ns, 'path'); a.setAttribute('d', SEAL); a.setAttribute('class', 'vseal');
+  const b = document.createElementNS(ns, 'path'); b.setAttribute('d', CHECK); b.setAttribute('class', 'vcheck');
+  svg.append(a, b);
+  return h('span', { class: 'verified', title: t('Verified · official account'), 'aria-label': t('Verified'), role: 'img' }, svg);
 }
 
 export function officialAvatar(size = 50) {

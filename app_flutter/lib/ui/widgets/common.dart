@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../data/avatar_cache.dart';
 import '../../data/models.dart';
 import '../../i18n/i18n.dart';
 import '../theme.dart';
@@ -36,8 +37,12 @@ class Avatar extends StatelessWidget {
           : Text(letters.isEmpty ? '?' : letters, style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: size * .38)),
     );
     if (url == null) return fallback;
+    // Saved on the phone (works offline), else from the network (and saved).
+    final file = AvatarCache.fileFor(url!);
     return ClipOval(
-      child: Image.network(url!, width: size, height: size, fit: BoxFit.cover, errorBuilder: (_, _, _) => fallback),
+      child: file != null
+          ? Image.file(file, width: size, height: size, fit: BoxFit.cover, errorBuilder: (_, _, _) => Image.network(url!, width: size, height: size, fit: BoxFit.cover, errorBuilder: (_, _, _) => fallback))
+          : Image.network(url!, width: size, height: size, fit: BoxFit.cover, errorBuilder: (_, _, _) => fallback),
     );
   }
 }

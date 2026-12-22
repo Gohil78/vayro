@@ -229,7 +229,16 @@ class _ChatsTabState extends State<_ChatsTab> {
         title: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onLongPress: archived ? null : _titleLongPress,
-          child: Text(archived ? t('Archived') : t('Chats'), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 28)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            Text(archived ? t('Archived') : t('Chats'), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 28)),
+            // No error screens offline: a quiet line under the title, like WhatsApp.
+            if (app.netLine != null)
+              Row(mainAxisSize: MainAxisSize.min, children: [
+                SizedBox(width: 10, height: 10, child: CircularProgressIndicator(strokeWidth: 1.6, color: vc.muted)),
+                const SizedBox(width: 6),
+                Text(app.netLine!, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w400, color: vc.muted)),
+              ]),
+          ]),
         ),
         actions: [
           IconButton(tooltip: t('Camera'), icon: const Icon(Icons.photo_camera_outlined), onPressed: () => cameraShot(context)),
@@ -357,7 +366,13 @@ class ChatTile extends StatelessWidget {
       onTap: onTap,
       onLongPress: onLongPress,
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
-      leading: Avatar(name: name, url: app.avatarUrl(peer), id: chat.isGroup ? chat.id : chat.peerId, group: chat.isGroup),
+      leading: chat.isGroup
+          ? Avatar(name: name, url: null, id: chat.id, group: true)
+          : GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => tapAvatar(context, chat.peerId, () async => onTap()),
+              child: RingAvatar(userId: chat.peerId, name: name, url: app.avatarUrl(peer)),
+            ),
       title: Row(children: [
         Expanded(child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600))),
         Text(fmtListTime(chat.lastMessageAt), style: TextStyle(fontSize: 12, color: unread ? Theme.of(context).colorScheme.onSurface : vc.muted, fontWeight: unread ? FontWeight.w600 : null)),

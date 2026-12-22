@@ -84,7 +84,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   void initState() {
     super.initState();
     final app = context.read<VayroApp>();
-    app.refreshProfile(widget.uid);
+    app.refreshProfile(widget.uid).then((_) {}, onError: (Object e) => app.noteError(e));
     final c = widget.chat;
     if (c != null) {
       app.sharedMedia(c.id).then((m) {
@@ -325,8 +325,10 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
         _meta = meta;
         _members = meta == null ? m : _sorted(m, meta, app.uid);
       });
-    } catch (_) {
-      if (mounted) setState(() => _members ??= []);
+    } catch (e) {
+      app.noteError(e);
+      final saved = await app.membersOffline(widget.chat.id);
+      if (mounted) setState(() => _members ??= saved);
     }
   }
 

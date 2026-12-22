@@ -52,6 +52,17 @@ class StatusGroup {
   }
 }
 
+/// Only the statuses still alive at [now]; null when none are left.
+StatusGroup? activeGroup(StatusGroup? g, DateTime now) {
+  if (g == null) return null;
+  final alive = g.items.where((s) => statusAlive(s.expiresAt, now)).toList();
+  return alive.isEmpty ? null : StatusGroup(g.userId, alive);
+}
+
+/// Colours of the ring around a contact's photo: one arc per status,
+/// green while not seen, grey once seen (WhatsApp). Empty = no ring.
+List<bool> ringOf(StatusGroup? g) => g == null ? const [] : [for (final s in g.items) s.seen];
+
 /// Order of the Updates list: unseen people first (newest first), then seen ones.
 List<StatusGroup> orderGroups(Iterable<StatusGroup> groups) {
   final list = groups.where((g) => g.items.isNotEmpty).toList();
@@ -116,6 +127,62 @@ class StatusStore extends ChangeNotifier {
   }
 
   List<StatusGroup> get groups => orderGroups(others.values);
+
+  /// Active statuses of one contact (not expired), or null: drives the ring
+  /// around their photo in the chat list / chat header and the avatar tap.
+  StatusGroup? of(String? userId, [DateTime? now]) => activeGroup(others[userId], now ?? DateTime.now());
+
+  // ------------------------------------------------ offline cache
+  static Map<String, dynamic> encodeItem(StatusItem s) => {
+        'r': {for (final e in s.row.entries) if (e.key != 'ciphertext' && e.key != 'keys') e.key: e.value},
+        if (s.payload != null) 'p': s.payload,
+        if (s.err != null) 'e': s.err,
+        if (s.seen) 's': true,
+        if (s.views.isNotEmpty) 'v': {for (final e in s.views.entries) e.key: e.value.toUtc().toIso8601String()},
+      };
+
+  static StatusItem? decodeItem(Object? j) {
+    if (j is! Map || j['r'] is! Map) return null;
+    final it = StatusItem((j['r'] as Map).cast<String, dynamic>())
+      ..payload = (j['p'] as Map?)?.cast<String, dynamic>()
+      ..err = j['e'] as String?
+      ..seen = j['s'] == true;
+    final v = j['v'];
+    if (v is Map) {
+      for (final e in v.entries) {
+        final at = parseTs(e.value);
+        if (at != null) it.views[e.key as String] = at;
+      }
+    }
+    return it;
+  }
+
+  void _save() {
+    final all = [...mine, for (final g in others.values) ...g.items];
+    unawaited(app.offline?.write('status', {'available': available, 'items': [for (final s in all) encodeItem(s)]}));
+  }
+
+  /// Statuses saved on this phone (offline start), without the expired ones.
+  Future<void> loadCached() async {
+    if (loaded) return;
+    final j = await app.offline?.readMap('status');
+    if (j == null) return;
+    final now = DateTime.now();
+    final items = [for (final x in (j['items'] as List?) ?? const []) ?decodeItem(x)].where((s) => statusAlive(s.expiresAt, now)).toList();
+    available = j['available'] != false;
+    _apply(items);
+    loaded = true;
+    notifyListeners();
+  }
+
+  void _apply(List<StatusItem> items) {
+    mine = items.where((s) => s.userId == app.uid).toList();
+    final o = <String, List<StatusItem>>{};
+    for (final s in items.where((s) => s.userId != app.uid)) {
+      o.putIfAbsent(s.userId, () => []).add(s);
+    }
+    others = {for (final e in o.entries) e.key: StatusGroup(e.key, e.value)};
+  }
   int get unseenPeople => others.values.where((g) => !g.allSeen && g.items.isNotEmpty).length;
 
   /// Load (or refresh) every visible status. Quiet when the server has no table yet.
@@ -145,12 +212,8 @@ class StatusStore extends ChangeNotifier {
         if (v['viewer'] == app.uid) s.seen = true;
         if (s.userId == app.uid && v['viewer'] != app.uid) s.views[v['viewer'] as String] = parseTs(v['viewed_at']) ?? DateTime.now();
       }
-      mine = items.where((s) => s.userId == app.uid).toList();
-      final o = <String, List<StatusItem>>{};
-      for (final s in items.where((s) => s.userId != app.uid)) {
-        o.putIfAbsent(s.userId, () => []).add(s);
-      }
-      others = {for (final e in o.entries) e.key: StatusGroup(e.key, e.value)};
+      _apply(items);
+      _save();
       await app.ensureProfiles([...others.keys, for (final s in mine) ...s.views.keys]);
       loaded = true;
       _loadedAt = DateTime.now();
@@ -162,6 +225,7 @@ class StatusStore extends ChangeNotifier {
         loaded = true;
       } else {
         debugPrint('status load: $e');
+        app.noteError(e);
       }
     } finally {
       loading = false;
@@ -249,6 +313,7 @@ class StatusStore extends ChangeNotifier {
   Future<void> markSeen(StatusItem s) async {
     if (s.seen || s.userId == app.uid) return;
     s.seen = true;
+    _save();
     notifyListeners();
     try {
       await app.sb.from('status_views').upsert({'status_id': s.id, 'viewer': app.uid}, onConflict: 'status_id,viewer', ignoreDuplicates: true);

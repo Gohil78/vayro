@@ -7,6 +7,7 @@ import { h, icon, iconBtn, toast, haptic, sheet, confirmDialog, fmtTime, fmtDay,
 import { draftKey, sealText, openText } from './crypto.js';
 import { emojiPicker, QUICK, pushRecent } from './emoji.js';
 import { flagsForChat, flagSet, outboxAll } from './store.js';
+import { ringAvatar, openStatusOf } from './status.js';
 import { fetchMedia, compressImage, videoInfo, audioDuration, kindOf, startRecording, recorderSupported, MAX_BYTES } from './media.js';
 
 const MAX_DOM = 300;      // keep at most this many messages in the DOM
@@ -38,7 +39,7 @@ export class ChatView {
     const head = h('header', { class: 'chat-head glass' },
       iconBtn('back', t('Back'), () => this.app.closeChat(), 'only-mobile'),
       h('button', { class: 'chat-head-id', type: 'button', onclick: () => this.openInfo() },
-        c.is_group ? avatar(c.title, null, 40) : avatar(this.app.chatName(c), this.app.avatarUrl(peer), 40),
+        this.headAv = this.headAvatar(),
         h('div', { class: 'chat-head-text' }, this.title, this.status)),
       h('div', { class: 'grow' }),
       c.is_group ? null : iconBtn('video', t('Video call'), () => this.app.calls.start(c.peer_id, true)),
@@ -86,6 +87,17 @@ export class ChatView {
     this.joinRealtime(peer);
     this.checkKeyChange();
     this.refreshBlocked();
+  }
+
+  /** Header photo: with the status ring when they have one (1:1 chats). */
+  headAvatar() {
+    const c = this.chat;
+    if (c.is_group) return avatar(c.title, null, 40);
+    return h('span', { class: 'head-av', onclick: (e) => { if (openStatusOf(this.app, c.peer_id)) e.stopPropagation(); } }, ringAvatar(this.app, c.peer_id, this.app.chatName(c), 40));
+  }
+  refreshHeadAvatar() {
+    if (!this.headAv?.isConnected) return;
+    const n = this.headAvatar(); this.headAv.replaceWith(n); this.headAv = n;
   }
 
   openInfo() { if (this.chat.is_group) this.showMembers(); else this.app.openProfile(this.chat.peer_id, this.chat.id); }

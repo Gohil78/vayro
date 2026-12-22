@@ -3,7 +3,11 @@
 // tables and RPCs so app users and website users share every chat.
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
+
+import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -15,12 +19,15 @@ import '../crypto/e2e.dart' as e2e;
 import '../push/notifier.dart';
 import '../util/format.dart';
 import '../i18n/i18n.dart';
+import 'avatar_cache.dart';
 import 'hidden_lock.dart';
 import 'group_rules.dart';
 import 'local_flags.dart';
 import 'media_store.dart';
 import 'message_crypto.dart';
 import 'models.dart';
+import 'offline_cache.dart';
+import 'outbox.dart';
 import 'p2p.dart';
 import 'secure_store.dart';
 import 'status_store.dart';
@@ -66,6 +73,12 @@ class ReactionChanged extends MsgEvent {
   const ReactionChanged(this.rec, this.deleted);
   final Map<String, dynamic> rec;
   final bool deleted;
+}
+
+/// A local (queued / sending / failed) message changed: redraw it.
+class LocalChanged extends MsgEvent {
+  const LocalChanged(this.id);
+  final String id;
 }
 
 const _uuid = Uuid();
@@ -142,6 +155,38 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
   StreamSubscription<AuthState>? _authSub;
   bool _starting = false;
 
+  // ------------------------------------------------------------ offline mode
+  /// Everything last loaded, on this phone (chats, messages, profiles,
+  /// Updates, statuses), so the app works like WhatsApp without a network.
+  OfflineCache? offline;
+
+  /// False while the phone can't reach the server ("Waiting for network…").
+  bool online = true;
+
+  /// Messages written offline (clock icon), sent when the network is back.
+  final Outbox outbox = Outbox();
+
+  /// Started from the cache without a network: the online checks of start()
+  /// still have to run once the network is back.
+  bool _bootedOffline = false;
+  bool _syncing = false;
+  bool _flushing = false;
+  DateTime _connectingUntil = DateTime(2000);
+  Timer? _probeTimer;
+  Timer? _connectingTimer;
+  Timer? _saveChatsTimer;
+  Timer? _retryStart;
+  bool _statusHooked = false;
+
+  /// Subtle title line instead of error screens: "Waiting for network…"
+  /// while offline, "Connecting…" for a moment while realtime reconnects.
+  String? get netLine {
+    if (stage != AppStage.ready) return null;
+    if (!online) return t('Waiting for network…');
+    if (!realtimeOk && DateTime.now().isBefore(_connectingUntil)) return t('Connecting…');
+    return null;
+  }
+
   String get uid => me!.id;
   String? get kid => crypto?.kid;
 
@@ -187,8 +232,17 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
       }
       stage = AppStage.loading;
       notifyListeners();
-      final prof = await sb.from('profiles').select().eq('id', uid).maybeSingle();
+      _retryStart?.cancel();
+      final Map<String, dynamic>? prof;
+      try {
+        prof = await sb.from('profiles').select().eq('id', uid).maybeSingle();
+      } catch (e) {
+        // No network: open with what this phone saved last time.
+        if (isNetworkError(e) && await _startOffline()) return;
+        rethrow;
+      }
       profile = Profile(prof ?? {'id': uid});
+      online = true;
       final st = await sb.rpc('my_account_status');
       final status = st is List ? (st.isEmpty ? null : st.first as Map) : st as Map?;
       if (status?['blocked'] == true) {
@@ -200,9 +254,19 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
         stage = AppStage.needsProfile;
         return;
       }
+      unawaited(_openCache().then((c) => c.write('boot', {'profile': profile!.raw})));
       await _enterApp();
     } catch (e) {
-      error = e is PostgrestException ? e.message : e.toString();
+      if (isNetworkError(e)) {
+        // First start on this phone and no network yet: try again by itself.
+        error = t('No internet connection. Vayro connects by itself when the network is back.');
+        _retryStart?.cancel();
+        _retryStart = Timer(const Duration(seconds: 5), () {
+          if (stage == AppStage.error) start();
+        });
+      } else {
+        error = e is PostgrestException ? e.message : e.toString();
+      }
       stage = AppStage.error;
     } finally {
       _starting = false;
@@ -210,13 +274,120 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _enterApp() async {
+  /// Open the signed-in app from this phone's cache (no network at start).
+  Future<bool> _startOffline() async {
+    try {
+      final cache = await _openCache();
+      final p = (await cache.readMap('boot'))?['profile'];
+      final key = await StoredDeviceKey.load(uid);
+      if (p is! Map || key == null) return false;
+      profile = Profile(p.cast<String, dynamic>());
+      if (profile!.username == null) return false;
+      _bootedOffline = true;
+      online = false;
+      await _enterApp(offlineKey: key);
+      return true;
+    } catch (e) {
+      debugPrint('offline start: $e');
+      return false;
+    }
+  }
+
+  Future<OfflineCache> _openCache() async {
+    final have = offline;
+    if (have != null) return have;
+    final base = await getApplicationSupportDirectory();
+    Uint8List key;
+    try {
+      final k = await SecureStore.read('vayro.cachekey.$uid');
+      if (k != null) {
+        key = base64Decode(k);
+      } else {
+        key = e2e.randomBytes(32);
+        await SecureStore.write('vayro.cachekey.$uid', base64Encode(key));
+      }
+    } catch (_) {
+      key = e2e.randomBytes(32); // keystore unavailable: this session only
+    }
+    return offline = OfflineCache(Directory('${base.path}/offline/$uid'), key);
+  }
+
+  /// Chats, profiles, Updates and statuses saved last time (shown at once).
+  Future<void> _loadCached() async {
+    final cache = await _openCache();
+    final profs = await cache.readMap('profiles');
+    if (profs != null) {
+      for (final e in profs.entries) {
+        if (e.value is Map && !profiles.containsKey(e.key)) profiles[e.key] = Profile((e.value as Map).cast<String, dynamic>());
+      }
+    }
+    if (chats.isEmpty) {
+      final list = await cache.readList('chats');
+      if (list != null) {
+        for (final j in list) {
+          final c = OfflineCache.decodeChat(j);
+          if (c != null) chats[c.id] = c;
+        }
+        chatsLoaded = true;
+      }
+    }
+    final ann = await cache.readList('announcements');
+    if (ann != null && announcements.isEmpty) announcements = ann.whereType<Map>().map((m) => m.cast<String, dynamic>()).toList();
+    outbox.load(await cache.read('outbox'));
+    for (final e in outbox.items) {
+      _markLastPending(e);
+    }
+    await status.loadCached();
+    notifyListeners();
+  }
+
+  void _markLastPending(OutboxEntry e) {
+    final c = chats[e.chatId];
+    if (c == null) return;
+    final at = parseTs(e.m.row['created_at']);
+    if (c.lastMessageAt != null && at != null && at.isBefore(c.lastMessageAt!)) return;
+    c.last = e.m.row;
+    c.lastPayload = e.m.payload;
+    c.lastErr = null;
+    if (at != null) c.lastMessageAt = at;
+  }
+
+  /// Save the chat list and the profiles it shows (debounced).
+  void _saveChatsSoon() {
+    if (offline == null || me == null) return;
+    _saveChatsTimer?.cancel();
+    _saveChatsTimer = Timer(const Duration(seconds: 1), () {
+      final cache = offline;
+      if (cache == null || me == null) return;
+      final ids = <String>{uid, for (final c in chats.values) ...[?c.peerId, if (c.last?['sender_id'] is String) c.last!['sender_id'] as String]};
+      unawaited(cache.write('chats', [for (final c in chats.values) OfflineCache.encodeChat(c)]));
+      unawaited(cache.write('profiles', {for (final id in ids) if (profiles[id] != null) id: profiles[id]!.raw}));
+    });
+  }
+
+  Future<void> _saveOutbox() async => (await _openCache()).write('outbox', outbox.toJson());
+
+  Future<void> _enterApp({StoredDeviceKey? offlineKey}) async {
     profiles[uid] = profile!;
     flags = LocalFlags(uid);
     await flags!.load();
-    await _ensureDeviceKey();
-    await _loadPrefs();
-    unawaited(loadAnnouncements());
+    await _openCache();
+    await AvatarCache.init();
+    if (offlineKey != null) {
+      crypto = MessageCrypto(sb, uid, offlineKey.kid, offlineKey.pair);
+    } else {
+      await _ensureDeviceKey();
+    }
+    if (!_statusHooked) {
+      _statusHooked = true;
+      status.addListener(notifyListeners); // status rings in the chat list
+    }
+    await _loadCached();
+    if (offlineKey == null) {
+      await _loadPrefs();
+    } else {
+      await _loadPrefsLocal();
+    }
     _subscribe();
     _startPresence();
     unawaited(calls.init().catchError((Object e) => debugPrint('calls: $e')));
@@ -224,10 +395,184 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
     _refreshTimer = Timer.periodic(const Duration(seconds: 60), (_) => _keepSessionFresh());
     stage = AppStage.ready;
     notifyListeners();
+    if (offlineKey != null) {
+      // Everything else runs when the network is back (_onBackOnline).
+      online = true;
+      _setOnline(false);
+      return;
+    }
+    _bumpConnecting();
+    unawaited(loadAnnouncements());
     unawaited(Notifier.requestPermission().then((_) => Notifier.registerPush(sb)));
     await loadChats();
+    unawaited(status.load(force: true));
     unawaited(_rpcQuiet('mark_delivered', {'p_chat': null}));
+    unawaited(flushOutbox());
     Future.delayed(const Duration(seconds: 6), cleanupMedia);
+  }
+
+  // ------------------------------------------------------------ network state
+  void _bumpConnecting() {
+    _connectingUntil = DateTime.now().add(const Duration(seconds: 15));
+    _connectingTimer?.cancel();
+    _connectingTimer = Timer(const Duration(seconds: 15, milliseconds: 50), notifyListeners);
+  }
+
+  /// Can the phone reach the server? (Any HTTP answer counts.)
+  Future<bool> probe() async {
+    try {
+      await http.get(Uri.parse('${VayroConfig.supabaseUrl}/auth/v1/health'), headers: {'apikey': VayroConfig.supabaseKey}).timeout(const Duration(seconds: 6));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  void _setOnline(bool on) {
+    if (online == on || me == null) return;
+    online = on;
+    notifyListeners();
+    _probeTimer?.cancel();
+    _probeTimer = null;
+    if (!on) {
+      _probeTimer = Timer.periodic(const Duration(seconds: 4), (_) async {
+        if (me != null && await probe()) _setOnline(true);
+      });
+    } else {
+      unawaited(_onBackOnline());
+    }
+  }
+
+  /// A request failed: when it was the network, switch to offline mode.
+  void noteError(Object e) {
+    if (isNetworkError(e)) _setOnline(false);
+  }
+
+  /// A request worked: the network is there.
+  void noteOk() {
+    if (!online) _setOnline(true);
+  }
+
+  /// Network is back: finish a start that ran offline, rejoin realtime,
+  /// fetch what was missed (chats, open chat, statuses, Updates), send the
+  /// queued messages.
+  Future<void> _onBackOnline() async {
+    if (_syncing || me == null) return;
+    _syncing = true;
+    _bumpConnecting();
+    notifyListeners();
+    try {
+      await _keepSessionFresh();
+      if (_bootedOffline) {
+        final prof = await sb.from('profiles').select().eq('id', uid).maybeSingle();
+        if (prof != null) {
+          profile = Profile(prof);
+          profiles[uid] = profile!;
+          unawaited(offline?.write('boot', {'profile': prof}));
+        }
+        final st = await sb.rpc('my_account_status');
+        final status0 = st is List ? (st.isEmpty ? null : st.first as Map) : st as Map?;
+        if (status0?['blocked'] == true) {
+          blockedReason = status0?['reason'] as String?;
+          stage = AppStage.blocked;
+          notifyListeners();
+          return;
+        }
+        await _ensureDeviceKey();
+        await _loadPrefs();
+        _bootedOffline = false;
+        unawaited(Notifier.requestPermission().then((_) => Notifier.registerPush(sb)));
+      }
+      _rejoinRealtime();
+      await loadChats();
+      _events.add(const Resync());
+      unawaited(status.load(force: true));
+      unawaited(loadAnnouncements());
+      unawaited(_rpcQuiet('mark_delivered', {'p_chat': null}));
+      await flushOutbox();
+    } catch (e) {
+      debugPrint('back online: $e');
+      noteError(e);
+    } finally {
+      _syncing = false;
+    }
+  }
+
+  void _rejoinRealtime() {
+    if (realtimeOk) return;
+    for (final ch in [_db, _prefsCh]) {
+      if (ch != null) sb.removeChannel(ch);
+    }
+    _db = _prefsCh = null;
+    _subscribe();
+    final pres = _presence;
+    if (pres != null) {
+      sb.removeChannel(pres);
+      _presence = sb.channel('presence:$uid', opts: RealtimeChannelConfig(key: uid, enabled: true, private: VayroConfig.privateChannels));
+      _presence!.subscribe((status, _) {
+        if (status == RealtimeSubscribeStatus.subscribed && resumed) _track(true);
+      });
+    }
+  }
+
+  // ------------------------------------------------------------ outbox (sent while offline)
+  /// Wraps a redraw callback so whichever chat screen shows [id] redraws.
+  VoidCallback _redraw(String id, VoidCallback changed) => () {
+        changed();
+        _events.add(LocalChanged(id));
+      };
+
+  Future<void> _queue(String chatId, ChatMessage m, Uint8List? blob) async {
+    m.pending = true;
+    m.failed = false;
+    m.progress = null;
+    m.retry = null;
+    m.row = {...m.row}..remove('_error');
+    if (blob != null && m.localPath == null) {
+      try {
+        m.localPath = await MediaStore.saveLocal(m.id, ((m.payload?['m'] as Map?)?['name'] as String?) ?? 'file', blob);
+      } catch (_) {}
+    }
+    outbox.add(OutboxEntry(chatId, m, file: m.localPath));
+    final c = chats[chatId];
+    if (c != null) {
+      _markLastPending(outbox.byId(m.id)!);
+      notifyListeners();
+    }
+    _events.add(LocalChanged(m.id));
+    await _saveOutbox();
+  }
+
+  /// Queued messages of one chat (shown with the clock icon).
+  List<ChatMessage> queuedFor(String chatId) => [for (final e in outbox.forChat(chatId)) e.m];
+
+  bool isQueued(String msgId) => outbox.has(msgId);
+
+  /// Send everything that waited for the network, oldest first.
+  Future<void> flushOutbox() async {
+    if (_flushing || !online || me == null || crypto == null || outbox.isEmpty) return;
+    _flushing = true;
+    try {
+      for (final e in outbox.items) {
+        if (!online || me == null) break;
+        outbox.remove(e.id);
+        Uint8List? blob;
+        final f = e.file ?? e.m.localPath;
+        if (f != null) {
+          try {
+            blob = await MediaStore.readFile(f);
+          } catch (_) {}
+        }
+        await _send(e.chatId, e.m, blob: blob, changed: _redraw(e.id, () {}));
+        if (outbox.has(e.id)) break; // went back to the queue: still offline
+      }
+    } catch (e) {
+      debugPrint('outbox: $e');
+    } finally {
+      _flushing = false;
+      await _saveOutbox();
+      notifyListeners();
+    }
   }
 
   void _teardown() {
@@ -245,6 +590,15 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
     _seenTimer?.cancel();
     _refreshTimer?.cancel();
     _deliveredTimer?.cancel();
+    _probeTimer?.cancel();
+    _connectingTimer?.cancel();
+    _saveChatsTimer?.cancel();
+    _retryStart?.cancel();
+    _probeTimer = _connectingTimer = _saveChatsTimer = _retryStart = null;
+    online = true;
+    _bootedOffline = false;
+    outbox.clear();
+    offline = null;
     chats.clear();
     profiles.clear();
     prefs.clear();
@@ -270,6 +624,11 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       resumed = true;
       () async {
+        if (!await probe()) {
+          _setOnline(false);
+          return;
+        }
+        noteOk();
         await _keepSessionFresh();
         _track(true);
         _seen();
@@ -378,6 +737,7 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> signOut() async {
+    await offline?.wipe();
     await Notifier.unregisterPush(sb);
     try {
       await sb.auth.signOut();
@@ -478,6 +838,24 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
         'blocked': blocked.toList(),
         'lock': hiddenLock?.raw,
       }));
+    } catch (_) {}
+  }
+
+  /// Offline start: chat settings, blocks and the hidden lock from the phone.
+  Future<void> _loadPrefsLocal() async {
+    try {
+      final raw = await SecureStore.read(_prefsKey);
+      if (raw == null) return;
+      final local = jsonDecode(raw) as Map;
+      final cs = (local['chats'] as Map?) ?? const {};
+      prefs
+        ..clear()
+        ..addEntries(cs.entries.map((e) => MapEntry(e.key as String, ChatPref((e.value as Map).cast<String, dynamic>()))));
+      blocked
+        ..clear()
+        ..addAll(((local['blocked'] as List?) ?? const []).whereType<String>());
+      final l = local['lock'];
+      hiddenLock = l is Map ? HiddenLock(l.cast<String, dynamic>()) : null;
     } catch (_) {}
   }
 
@@ -609,7 +987,18 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
         ),
     ];
     _members[chatId] = (DateTime.now(), list);
+    unawaited(offline?.write('members_$chatId', [for (final m in mem) {'user_id': m['user_id'], 'role': m['role']}]));
     return list;
+  }
+
+  /// Group members saved on this phone, for showing (never for encrypting:
+  /// they carry no keys). Offline group info uses this.
+  Future<List<Member>> membersOffline(String chatId) async {
+    final l = await offline?.readList('members_$chatId') ?? const [];
+    return [
+      for (final m in l)
+        if (m is Map && m['user_id'] is String) Member(m['user_id'] as String, m['role'] as String?, profiles[m['user_id']], null),
+    ];
   }
 
   /// Who a message is encrypted for (port of recipientsFor): every member's
@@ -660,13 +1049,26 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
         if (openChatId == c.id) c.unread = 0;
         next[c.id] = c;
       }
+      for (final e in outbox.items) {
+        final c = next[e.chatId];
+        if (c != null && c.last?['id'] != e.id) {
+          final prev = chats[e.chatId];
+          if (prev?.last?['id'] == e.id || c.last == null) {
+            c.last = e.m.row;
+            c.lastPayload = e.m.payload;
+          }
+        }
+      }
       chats
         ..clear()
         ..addAll(next);
       chatsLoaded = true;
+      noteOk();
+      _saveChatsSoon();
       notifyListeners();
     } catch (e) {
       debugPrint('loadChats: $e');
+      noteError(e);
     }
   }
 
@@ -704,6 +1106,7 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
 
   Tick tickOfLast(ChatSummary c) {
     if (c.last == null || c.last!['sender_id'] != uid || c.last!['deleted_at'] != null) return Tick.none;
+    if (outbox.has(c.last!['id'] as String? ?? '')) return Tick.pending;
     return tickFor(c.lastReceipts.values, c.memberCount);
   }
 
@@ -733,6 +1136,7 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
     c.lastErr = d.err;
     c.lastMessageAt = parseTs(row['created_at']) ?? DateTime.now();
     if (row['sender_id'] == uid) c.lastReceipts = {};
+    _saveChatsSoon();
     notifyListeners();
   }
 
@@ -774,6 +1178,8 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
         .subscribe((status, err) {
       if (status == RealtimeSubscribeStatus.subscribed) {
         realtimeOk = true;
+        noteOk();
+        notifyListeners();
         if (wasDown) {
           wasDown = false;
           loadChats();
@@ -781,8 +1187,14 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
         }
       }
       if (status == RealtimeSubscribeStatus.channelError || status == RealtimeSubscribeStatus.timedOut || status == RealtimeSubscribeStatus.closed) {
+        final was = realtimeOk;
         realtimeOk = false;
         wasDown = true;
+        if (was && me != null) {
+          _bumpConnecting();
+          notifyListeners();
+          unawaited(probe().then((ok) => ok ? null : _setOnline(false)));
+        }
       }
     });
     _prefsCh = sb
@@ -833,6 +1245,7 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
     if (c != null && !mine && !open && _seenInserts.add(row['id'] as String)) c.unread++;
     _bump(chatId, row, d);
     _events.add(MsgInserted(row, d));
+    if (!open) unawaited(offline?.putMessage(chatId, ChatMessage(row, payload: d.payload, err: d.err, deleted: d.deleted)));
     if (!mine) {
       _deliveredSoon();
       if (open) {
@@ -933,6 +1346,13 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
   /// Encrypts and sends. `m` is already shown in the chat as pending;
   /// `changed` redraws it. Files go through the same encrypted storage flow.
   Future<void> send(String chatId, ChatMessage m, {Uint8List? blob, required VoidCallback changed}) async {
+    changed = _redraw(m.id, changed);
+    if (!online) {
+      // No network: keep it with the clock icon, it goes out by itself later.
+      await _queue(chatId, m, blob);
+      changed();
+      return;
+    }
     try {
       await _send(chatId, m, blob: blob, changed: changed);
     } catch (e) {
@@ -958,6 +1378,12 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
       ms = await members(chatId, fresh: cached == null || DateTime.now().difference(cached.$1).inSeconds > 15);
     } catch (e) {
       final cached = _members[chatId];
+      if (cached == null && isNetworkError(e)) {
+        noteError(e);
+        await _queue(chatId, m, blob);
+        changed();
+        return;
+      }
       if (cached == null) {
         _fail(m, changed, 'Not sent — no connection. Tap to retry.');
         m.retry = () async {
@@ -1020,7 +1446,9 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
         m.failed = false;
         m.progress = null;
         m.retry = null;
+        if (outbox.remove(m.id) != null) unawaited(_saveOutbox());
         _bump(chatId, m.row, Decrypted(payload: payload));
+        noteOk();
         changed();
       } catch (e) {
         final auth = (e is PostgrestException && (e.code == 'PGRST301' || e.code == 'PGRST303' || (e.message.contains('JWT')))) || (e is UploadFailure && e.message.startsWith('Your login expired'));
@@ -1029,6 +1457,13 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
             await sb.auth.refreshSession();
           } catch (_) {}
           return deliver(retried: true);
+        }
+        if (!auth && isNetworkError(e)) {
+          // Lost the network on the way: back to the queue (clock icon).
+          noteError(e);
+          await _queue(chatId, m, blob);
+          changed();
+          return;
         }
         final blockedErr = e.toString().contains('blocked');
         _fail(
@@ -1410,6 +1845,17 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
 
   // ------------------------------------------------------------ shared media (profile page)
   Future<List<ChatMessage>> sharedMedia(String chatId) async {
+    try {
+      return await _sharedMediaServer(chatId);
+    } catch (e) {
+      noteError(e);
+      // Offline: the photos / files among the messages saved on this phone.
+      final ms = await offline?.loadMessages(chatId) ?? const <ChatMessage>[];
+      return ms.reversed.where((m) => !m.deleted && const ['image', 'video', 'doc', 'audio'].contains(m.kind) && m.media != null).take(60).toList();
+    }
+  }
+
+  Future<List<ChatMessage>> _sharedMediaServer(String chatId) async {
     var q = sb.from('messages').select().eq('chat_id', chatId).inFilter('kind', ['image', 'video', 'doc', 'audio']).isFilter('deleted_at', null);
     final cleared = prefOf(chatId).clearedAt;
     if (cleared != null) q = q.gt('created_at', cleared.toUtc().toIso8601String());
@@ -1427,9 +1873,11 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
     try {
       final r = await sb.rpc('my_announcements', params: {'p_limit': 50});
       announcements = (r as List).cast<Map<String, dynamic>>();
+      unawaited(offline?.write('announcements', announcements));
       notifyListeners();
     } catch (e) {
       debugPrint('announcements: $e');
+      noteError(e);
     }
   }
 
@@ -1516,6 +1964,9 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
     await StoredDeviceKey.forget(id);
     await SecureStore.delete(_prefsKey);
     await SecureStore.delete('vayro.calls.$id');
+    await offline?.wipe();
+    await SecureStore.delete('vayro.cachekey.$id');
+    await AvatarCache.clear();
     try {
       await sb.auth.signOut(scope: SignOutScope.local);
     } catch (_) {}

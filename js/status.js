@@ -253,6 +253,30 @@ function ring(seen, child, size = 52) {
   return wrap;
 }
 
+/** Active (not expired) statuses of one contact I can see, or null. */
+export function activeStatus(app, uid) {
+  const now = Date.now();
+  const items = (app.status?.others.get(uid) || []).filter((s) => !s.row.expires_at || new Date(s.row.expires_at).getTime() > now);
+  return items.length ? { items, start: Math.max(0, items.findIndex((s) => !s.seen)) } : null;
+}
+
+/** A contact's photo with the WhatsApp status ring (green = not seen, grey =
+ *  seen) while they have a status; the photo shrinks inside the ring so the
+ *  whole thing stays `size` wide. Same as RingAvatar in the app. */
+export function ringAvatar(app, uid, name, size = 50) {
+  const g = activeStatus(app, uid);
+  const av = avatar(name, app.avatarUrl(app.profiles.get(uid)), g ? size - 8 : size);
+  return g ? ring(g.items.map((s) => s.seen), av, size) : av;
+}
+
+/** Tap on a contact's photo: open their status and return true, else false. */
+export function openStatusOf(app, uid) {
+  const g = activeStatus(app, uid);
+  if (!g) return false;
+  openViewer(app, g.items, g.start);
+  return true;
+}
+
 /** The "Status" part of the Updates tab (also used in the desktop Status sheet). */
 export function statusSection(app) {
   const st = app.status;
