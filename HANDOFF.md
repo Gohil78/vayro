@@ -4,7 +4,7 @@ Paste this whole file to the next engineer / AI.
 
 ## Context
 - Repo: https://github.com/Gohil78/vayro (public). Commit as `Gohil78 <355988507+Gohil78@users.noreply.github.com>`.
-- Branches: work on a new `feature/**` branch from `main` (1.0.6 merged via PR #5 @ 52ac967). Merge to `main` with a PR once CI is green.
+- Branches: work on a new `feature/**` branch from `main`. Merge to `main` with a PR once CI is green. 1.0.6 = PR #5; 1.0.7 = branch `feature/whatsapp-parity-2` (see the progress log for its PR).
 - Web app at the repo root (`index.html`, `css/app.css`, `js/*.js`), served by GitHub Pages: https://gohil78.github.io/vayro/
 - Android app: `app_flutter/` (Flutter 3.50.3, `material_ui` package instead of flutter/material). UI in `lib/ui/`, state in `lib/data/vayro_app.dart`, calls in `lib/calls/`.
 - Supabase project ref `etgfticjyybdmqpduwif`. SQL must be idempotent and also appended to `supabase/vayro-setup.sql`.
@@ -34,3 +34,9 @@ See the "Progress log" below (newest last). Anything not marked done there is st
   - Done: CI green (analyze, 59 tests, signed APK), PR #5 merged, main run 50843154074 published release `latest` = "Vayro Android 1.0.6" (build 100026) with vayro.apk and the CHANGELOG notes. Pages serves sw.js hush-v3.2.0. The earlier 1.0.5 main run (50825902554, attempt 2) also succeeded.
   - Next: phones on ≤1.0.5 install 1.0.6 by hand once (no update checker before 1.0.6); test on a real phone: bubbles, calls (two accounts, app ⇄ web), Update button (installer prompt). Then the PARITY.md "Still different" list (big files >50 MB p2p, call foreground service, Accept/Decline on the ring notification, Official row in chat list, offline bar, sign out & wipe).
 
+- 2026-12-22 (branch `feature/whatsapp-parity-2`, version 1.0.7):
+  - App (commit 0635927): big files phone-to-phone (`lib/data/p2p.dart`, same protocol as js/p2p.js), Status (`lib/data/status_store.dart`, `lib/ui/status_screens.dart`), group admins (`lib/data/group_rules.dart`, `GroupInfoScreen`), resend failed, WhatsApp composer, smaller photos. Chat list now shows group notices as their line (`lastPreview`).
+  - Web: glass tab slider, inline time, Resend, WhatsApp composer (3bc7c88); then `groupNoticeText` + group RPC helpers in `js/app.js`; WhatsApp-style group info (`showMembers` in `js/chatview.js`: add / remove / make or dismiss admin / exit / mute / clear; admin actions and Exit hidden when `vayro_group_meta` fails); `js/status.js` (Status in the Updates tab, same tables / bucket / encryption as the app; "Status" in the ⋯ menu on desktop; hidden with "Status will appear here after the next server update." until the SQL runs); `uploadEncrypted(..., bucket)`; 48 new strings in `js/i18n-dict.js`; `sw.js` hush-v3.3.0 (+ status.js precached); "New group" in web settings.
+  - Tests: `app_flutter/test/status_interop_test.dart` + `test/js/status.mjs` (web ⇄ app status encryption, both ways). Local: `flutter analyze` clean, `flutter test` 88 passed; `node --check` on all JS; jsdom smoke test of status section / viewer / text editor / group info (scratch, not committed).
+  - **Owner must still run** `supabase/migrations/2026-12-22-groups-status.sql` (also in `supabase/vayro-setup.sql`) in the Supabase SQL editor. Until then: no Status (both clients show the note), no group admin actions or Exit group (read-only member list).
+  - Next: run the SQL; real-phone tests (status app ⇄ web, group add/remove/admin/exit, big files between two phones, calls); then the PARITY.md "Still different" list.

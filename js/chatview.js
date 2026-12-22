@@ -1025,12 +1025,101 @@ export class ChatView {
     this.gotoMsg(id);
   }
 
+  // ---- group info (WhatsApp style). Admin actions and Exit need the
+  // 2026-12-22 SQL (vayro_group_meta); without it the screen is read-only.
   async showMembers() {
-    const ms = await this.app.members(this.chat.id, true);
-    sheet(h('div', { class: 'dialog' }, h('h3', null, this.chat.title),
-      h('div', { class: 'list' }, ms.map((m) => h('div', { class: 'list-item' }, avatar(this.app.nameOf(m.uid), this.app.avatarUrl(m.profile), 38),
-        h('div', { class: 'grow' }, h('b', null, m.uid === this.app.me.id ? 'You' : this.app.nameOf(m.uid)), h('small', { class: 'muted block' }, '@' + (m.profile?.username || ''))),
-        m.role === 'admin' ? h('span', { class: 'chip' }, 'admin') : null)))));
+    const app = this.app, c = this.chat, me = app.me.id;
+    let ms = [], meta = null, busy = false;
+    const body = h('div', { class: 'profile group-info' }, h('div', { class: 'pad center' }, h('span', { class: 'spinner' })));
+    const s = sheet(body, { cls: 'profile-sheet' });
+    const isAdmin = (m) => (meta ? meta.admins.has(m.uid) : m.role === 'admin');
+    const rules = {
+      canRemove: (uid) => !!meta?.isAdmin && uid !== me && uid !== meta.creator,
+      canMakeAdmin: (uid) => !!meta?.isAdmin && uid !== me && !meta.admins.has(uid),
+      canDismiss: (uid) => !!meta?.isAdmin && uid !== me && meta.admins.has(uid) && uid !== meta.creator,
+    };
+    const run = async (job, done) => {
+      if (busy) return; busy = true; body.classList.add('busy');
+      const err = await job();
+      busy = false; body.classList.remove('busy');
+      if (err) toast(err); else if (done) toast(done);
+      if (body.isConnected) await load();
+    };
+    const load = async () => {
+      try { ms = await app.members(c.id, true); } catch { ms = ms || []; }
+      meta = await app.groupMeta(c.id);
+      if (meta) {
+        const rank = (m) => (m.uid === me ? 0 : meta.admins.has(m.uid) ? 1 : 2);
+        ms = [...ms].sort((a, b) => rank(a) - rank(b) || app.nameOf(a.uid).toLowerCase().localeCompare(app.nameOf(b.uid).toLowerCase()));
+      }
+      render();
+    };
+    const memberMenu = (m, anchor) => {
+      const name = app.nameOf(m.uid);
+      popMenu([
+        ['chat', t('Message {name}', { name }), async () => {
+          const { data: cid, error } = await app.sb.rpc('start_direct_chat', { other: m.uid });
+          if (error) return toast(error.message);
+          s.close(); await app.loadChats(); app.openChat(cid);
+        }],
+        ['user', t('View {name}', { name }), () => { s.close(); app.openProfile(m.uid); }],
+        rules.canMakeAdmin(m.uid) && ['shield', t('Make group admin'), () => run(() => app.groupSetAdmin(c.id, m.uid, true))],
+        rules.canDismiss(m.uid) && ['x', t('Dismiss as admin'), () => run(() => app.groupSetAdmin(c.id, m.uid, false))],
+        rules.canRemove(m.uid) && ['trash', t('Remove {name}', { name }), async () => {
+          const ok = await confirmDialog({ title: t('Remove {name} from the group?', { name }), ok: t('Remove'), danger: true });
+          if (ok) run(() => app.groupRemove(c.id, m.uid));
+        }, 'danger'],
+      ], { anchor, header: h('div', { class: 'menu-head' }, name) });
+    };
+    const addMembers = () => {
+      const have = new Set(ms.map((m) => m.uid));
+      const options = [...app.chats.values()].filter((x) => !x.is_group && x.peer_id && !have.has(x.peer_id) && !app.prefs?.isBlocked(x.peer_id)).map((x) => x.peer_id);
+      if (!options.length) return toast(t('Everyone you chat with is already in this group'));
+      const picked = new Set();
+      const go = h('button', { class: 'btn primary', disabled: true, onclick: () => { s2.close(); run(() => app.groupAdd(c.id, [...picked]), t('Added')); } }, t('Add'));
+      const s2 = sheet(h('div', { class: 'dialog' }, h('h3', null, t('Add members')),
+        h('div', { class: 'list pick' }, options.map((uid) => {
+          const cb = h('input', { type: 'checkbox', 'aria-label': app.nameOf(uid), onchange: () => { cb.checked ? picked.add(uid) : picked.delete(uid); go.disabled = !picked.size; } });
+          return h('label', { class: 'list-item' }, avatar(app.nameOf(uid), app.avatarUrl(app.profiles.get(uid)), 38), h('div', { class: 'grow' }, app.nameOf(uid)), cb);
+        })),
+        h('div', { class: 'row-end' }, go)));
+    };
+    const leave = async () => {
+      const ok = await confirmDialog({ title: t('Exit group?'), text: t('Everyone in the group will see that you left.'), ok: t('Exit'), danger: true });
+      if (!ok) return;
+      busy = true;
+      const err = await app.groupLeave(c.id);
+      busy = false;
+      if (err) return toast(err);
+      s.close();
+    };
+    const render = () => {
+      const muted = app.prefs?.isMuted(c.id);
+      const n = ms.length || c.member_count || 0;
+      const btn = (ic, label, fn, cls = '') => h('button', { type: 'button', class: cls, onclick: fn }, icon(ic, 18), h('span', null, label));
+      body.replaceChildren(
+        h('div', { class: 'avatar group-av prof-av-group' }, icon('users', 46)),
+        h('h2', null, app.chatName(c)),
+        h('p', { class: 'muted' }, t('Group') + ' · ' + t('{n} members', { n })),
+        h('div', { class: 'prof-card members-card' },
+          h('small', { class: 'muted' }, t('{n} members', { n })),
+          meta?.isAdmin ? h('button', { class: 'list-item add-row', type: 'button', onclick: addMembers }, h('div', { class: 'avatar add-av' }, icon('plus', 22)), h('div', { class: 'grow' }, h('b', null, t('Add members')))) : null,
+          ...ms.map((m) => {
+            const mine = m.uid === me;
+            return h(mine ? 'div' : 'button', { class: 'list-item', type: mine ? undefined : 'button', onclick: mine ? undefined : (e) => memberMenu(m, e.currentTarget) },
+              avatar(app.nameOf(m.uid), app.avatarUrl(m.profile), 40),
+              h('div', { class: 'grow' }, h('b', null, mine ? t('You') : app.nameOf(m.uid)),
+                h('small', { class: 'muted block ellip' }, m.profile?.about || ('@' + (m.profile?.username || '')))),
+              isAdmin(m) ? h('span', { class: 'chip admin-chip' }, t('Group admin')) : null);
+          })),
+        h('div', { class: 'menu-items big' },
+          btn(muted ? 'bell' : 'bellOff', muted ? t('Unmute') : t('Mute'), () => { s.close(); app.muteChat(c); }),
+          btn('star', t('Starred messages'), () => { s.close(); app.showStarred(c.id); }),
+          btn('shield', t('Encryption & safety number'), () => { s.close(); this.showEncryption(); }),
+          btn('x', t('Clear chat'), () => { s.close(); app.clearChat(c); }, 'danger'),
+          meta ? btn('logout', t('Exit group'), leave, 'danger') : null));
+    };
+    await load();
   }
 
   async showEncryption() {

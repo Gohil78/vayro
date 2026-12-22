@@ -140,11 +140,11 @@ export async function encryptForUpload(blob) {
   return { data, key, iv };
 }
 
-export function uploadEncrypted(sb, path, data, onProgress) {
+export function uploadEncrypted(sb, path, data, onProgress, bucket = 'media') {
   return new Promise(async (resolve, reject) => {
     const { data: { session } } = await sb.auth.getSession();
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', `${CONFIG.SUPABASE_URL}/storage/v1/object/media/${path}`);
+    xhr.open('POST', `${CONFIG.SUPABASE_URL}/storage/v1/object/${bucket}/${path}`);
     xhr.setRequestHeader('Authorization', 'Bearer ' + session?.access_token);
     xhr.setRequestHeader('apikey', CONFIG.SUPABASE_ANON_KEY);
     xhr.setRequestHeader('x-upsert', 'false');

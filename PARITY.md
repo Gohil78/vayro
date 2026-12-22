@@ -50,7 +50,7 @@ Legend: ✅ has it · ⚠️ partly · ❌ missing · **Action** = what this bra
 | Photos / videos / audio / documents (≤ 50 MB, encrypted upload, auto-download ≤ 5 MB) | ✅ | ✅ | — |
 | Voice notes (record, waveform, play) | ✅ | ✅ | — |
 | Emoji button in the composer | ✅ | ❌ | **Done** (emoji sheet inserts at the cursor) |
-| Big files > 50 MB phone-to-phone (WebRTC data channel, `ft` events) | ✅ `js/p2p.js` | ❌ shows "send from the website" | Not done: needs resumable data-channel transfer + native file writer; recorded |
+| Big files > 50 MB phone-to-phone (WebRTC data channel, `ft` events) | ✅ `js/p2p.js` | ✅ (1.0.7) `lib/data/p2p.dart` + `p2p_protocol.dart`, same protocol | **Done (1.0.7)**; not yet tested between two real phones |
 | Search messages in a chat (decrypted on device, newest ~1500) | ✅ | ❌ | **Done**: chat menu → Search |
 | Chat menu: View contact / Group info, Search, Mute, Starred (this chat), Encryption & safety number, Hide chat, Block, Clear | ✅ | ⚠️ info, mute, clear, block only | **Done**: added Search, Starred messages (this chat), Hide / Unhide chat, Encryption & safety number |
 | E2E pill at the top of the conversation | ✅ | ❌ | **Done** |
@@ -68,6 +68,8 @@ Legend: ✅ has it · ⚠️ partly · ❌ missing · **Action** = what this bra
 | Contact profile: photo (zoom), name, username, last seen, about, shared media, safety number, mute, clear, block, report | ✅ | ✅ | — |
 | Message / Voice / Video buttons on the profile | ✅ | ⚠️ Message only | **Done** |
 | Group info: members, admin badge | ✅ | ✅ | — |
+| Group info, WhatsApp style: add members, remove, make / dismiss admin, exit group, mute, clear chat; creator can't be removed | ✅ (1.0.7, `showMembers` in `js/chatview.js`) | ✅ (1.0.7, `GroupInfoScreen`) | **Done (1.0.7)**: same RPCs `vayro_group_*`; admin actions + Exit hidden until the 2026-12-22 SQL is run |
+| Group notices ("X added Y", "X left", admin changes) as a centred line, in the chat and the chat list | ✅ (1.0.7) | ✅ (1.0.7) | **Done**: encrypted `text` message `{t: fallback, sys: {a, u}}`; older clients show the fallback text |
 
 ## You / Settings
 
@@ -105,7 +107,7 @@ Legend: ✅ has it · ⚠️ partly · ❌ missing · **Action** = what this bra
 
 ## Still different after this branch (and why)
 
-1. **Big files over 50 MB (phone-to-phone)**: web only. The app would need a resumable WebRTC data-channel sender/receiver and a native streaming file writer; large and risky, left for a separate branch.
+1. ~~Big files over 50 MB~~: in both since 1.0.7 (needs a real two-phone test).
 2. **Calls in the background with the screen locked for a long time**: no Android foreground service yet, so on some phones the mic can stop when Vayro is backgrounded mid-call. Ringing from push works without it.
 3. **Accept / Decline buttons on the ringing notification itself**: tapping the notification opens the call screen; the buttons on the notification are not added (needs a native call-style notification).
 4. **"Vayro Official" row inside the chat list**: app keeps it in the Updates tab.
@@ -116,3 +118,18 @@ Legend: ✅ has it · ⚠️ partly · ❌ missing · **Action** = what this bra
 ## Notes found during the audit (not changed)
 - Every new message fires two push triggers on the server (`messages_push` → old `push` function, and `vayro_message_push` → `push-message`). Both use the chat id as the notification tag and the app de-duplicates by message id, so people see one notification, but it doubles FCM traffic. Dropping `messages_push` is safe once every client is on the `push-message` format; left alone here (no server changes without the owner).
 - TURN is empty in both `config.js` and `lib/config.dart`. On strict mobile networks (CGNAT) a call can connect but stay silent; add the same TURN server to both files when that happens.
+
+
+## 1.0.7 screen-by-screen check (2026-12-22, branch `feature/whatsapp-parity-2`)
+
+Checked by reading both code bases side by side (no real phone in this session). ✅ same · ⚠️ small difference (kept, reason given).
+
+| Screen | Result |
+|---|---|
+| Chat list | ✅ search, chips, pinned / muted / unread, long-press actions, archived, hidden, camera shortcut, group notices as the preview line (both since 1.0.7). ⚠️ "Vayro Official" row only on the web (app keeps it in Updates); offline bar only on the web. |
+| Chat | ✅ WhatsApp composer (+, pill with emoji, camera, mic/send), inline time, failed message → tap → Resend / Delete, group notice lines, search, starred, encryption, hide, block, clear, calls in the header. |
+| Contact profile | ✅ photo, name, username, last seen, about, Message / Voice / Video, shared media, encryption, mute, clear, block, report. |
+| Group info | ✅ (new on the web) big group avatar, "Group · n members", Add members (admins), members sorted me → admins → others with "Group admin", tap a member → Message / View / Make admin / Dismiss / Remove, Mute, Clear chat, Exit group. Web also lists Starred messages and Encryption & safety number there (the app has them in the chat menu). |
+| You / Account | ✅ edit profile, change password, starred, new group (added to the web list in 1.0.7), archived, hidden chats lock, blocked, theme (Automatic / Light / Dark), language, this device's key, clear cache, download my data, delete account, sign out, invite, "Also from YG". ⚠️ the app groups them into WhatsApp-style sub-pages (Account, Privacy, Chats, …), the web shows one list with section titles. ⚠️ Sign out & wipe + admin link web only; Help and feedback (Check for updates) app only. |
+| Updates | ✅ Status first (My status with + or ring, Recent / Viewed updates with green / grey rings, viewer with bars, tap left / right, hold to pause, caption, Seen by, Delete), then Announcements. Same tables, same encryption (`js/status.js` ⇄ `status_store.dart`, checked by `test/status_interop_test.dart`). Before the SQL: "Status will appear here after the next server update." On a computer (no tab bar) Status opens from the ⋯ menu. ⚠️ web plays status videos inline; the app opens them in the system player. |
+| Calls | ✅ log per device (missed in red, call back), missed badge; voice / video from chat header and profile. |

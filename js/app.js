@@ -13,6 +13,7 @@ import { pushConfigured, pushAvailable, pushState, enablePush, disablePush, refr
 import { Prefs } from './prefs.js';
 import { P2P } from './p2p.js';
 import { isNative, appHidden, onAppState, setNativeTheme, nativeNotify, onOpenChat, nativeInfo } from './native.js';
+import { StatusStore, statusSection, openStatusSheet } from './status.js';
 import { OfficialView, OFFICIAL_ID, officialName, officialAvatar, officialBanner, verifiedBadge } from './official.js';
 
 const root = document.getElementById('app');
@@ -120,6 +121,8 @@ class App {
     this.subscribe();
     this.startPresence();
     await this.loadChats();
+    this.status = new StatusStore(this);
+    this.status.load(true);
     onOpenChat((chat) => this.openFromNotification(chat));
     if (isNative) this.autoNativePush();
     this.sb.rpc('mark_delivered', { p_chat: null });
@@ -143,6 +146,7 @@ class App {
     this.view?.destroy(); this.view = null;
     this.calls?.destroy(); this.calls = null;
     this.p2p?.destroy(); this.p2p = null;
+    this.status = null;
     for (const ch of this.subs) this.sb.removeChannel(ch);
     this.subs = [];
     this.intervals.forEach(clearInterval); this.intervals = [];
@@ -480,7 +484,8 @@ class App {
         const hidden = this.prefs.isHidden(row.chat_id);
         if (!hidden) this.blip();
         const name = hidden ? CONFIG.APP_NAME : c ? this.chatName(c) : t('New message');
-        const body = hidden ? t('New message') : d.payload?.t ? (c?.is_group ? this.nameOf(row.sender_id) + ': ' : '') + d.payload.t.slice(0, 80) : mediaLabel(row.kind);
+        const sysLine = d.payload?.sys ? this.groupNoticeText(d.payload.sys, row.sender_id) : '';
+        const body = hidden ? t('New message') : sysLine || (d.payload?.t ? (c?.is_group ? this.nameOf(row.sender_id) + ': ' : '') + d.payload.t.slice(0, 80) : mediaLabel(row.kind));
         this.notify(name, body, row.chat_id);
       }
     }
@@ -809,7 +814,7 @@ class App {
     }
     this.tabbar.replaceChildren(
       this.tabPill,
-      tab('updates', 'updates', t('Updates'), this.officialUnread() + (this.status?.unseenPeople() || 0)),
+      tab('updates', 'updates', t('Updates'), this.officialUnread() + (this.tab === 'updates' ? 0 : this.status?.unseenPeople() || 0)),
       tab('calls', 'phone', t('Calls'), this.missedCalls()),
       tab('chats', 'chat', t('Chats'), unread),
       tab('you', avatar(this.myName(), this.avatarUrl(this.profile), 27, 'tab-av'), t('You')));
@@ -888,7 +893,8 @@ class App {
     const b = this.tabBody; if (!b) return;
     if (this.tab === 'updates') {
       const list = this.announcements;
-      b.replaceChildren(h('div', { class: 'tab-sec' },
+      this.status?.load();
+      b.replaceChildren(statusSection(this), h('div', { class: 'tab-sec' },
         h('h3', { class: 'sec-h' }, t('Announcements')),
         list.length ? list.map((a) => h('button', { class: 'upd-card' + (a.is_read ? '' : ' unread'), type: 'button', onclick: () => this.openChat(OFFICIAL_ID) },
           officialAvatar(44),
@@ -913,6 +919,16 @@ class App {
     }
   }
 
+  /** Status store changed: redraw the Updates tab (if shown) and the tab badge. */
+  onStatusChange() {
+    if (this.tab === 'updates' && this.tabBody && innerWidth <= 768) {
+      const keep = this.tabBody.scrollTop;
+      this.renderTabBody();
+      this.tabBody.scrollTop = keep;
+    }
+    this.renderTabbar();
+  }
+
   callLog() { try { return JSON.parse(localStorage.getItem('hush.calls.' + this.me.id) || '[]'); } catch { return []; } }
   missedCalls() {
     const seen = +(localStorage.getItem('hush.callsSeen') || 0);
@@ -925,6 +941,7 @@ class App {
       ['users', t('New group'), () => this.newGroup()],
       ['archive', archivedN ? t('Archived ({n})', { n: archivedN }) : t('Archived'), () => { this.showTab('chats'); this.showArchived = true; this.renderChatList(); }],
       ['star', t('Starred messages'), () => this.showStarred()],
+      innerWidth > 768 && ['updates', t('Status'), () => openStatusSheet(this)],
       [document.documentElement.dataset.theme === 'light' ? 'moon' : 'sun', document.documentElement.dataset.theme === 'light' ? t('Dark mode') : t('Light mode'), () => this.toggleTheme()],
       ['settings', t('Settings'), () => this.openSettings()],
     ], { anchor });
@@ -1067,6 +1084,7 @@ class App {
     let preview;
     if (last.deleted_at) preview = '🚫 ' + t('This message was deleted');
     else if (c.lastErr) preview = '🔒 ' + t('Encrypted message');
+    else if (c.lastPayload?.sys && this.groupNoticeText(c.lastPayload.sys, last.sender_id)) return this.groupNoticeText(c.lastPayload.sys, last.sender_id);
     else preview = (c.lastPayload?.t || (c.lastPayload?.m?.name && last.kind === 'doc' ? '📄 ' + c.lastPayload.m.name : mediaLabel(last.kind)));
     if (c.is_group && last.sender_id) preview = `${last.sender_id === this.me.id ? t('You') : this.nameOf(last.sender_id).split(' ')[0]}: ${preview}`;
     return preview;
@@ -1440,6 +1458,84 @@ class App {
       h('div', { class: 'row-end' }, go)));
   }
 
+  // ---------------------------------------------------------------- group admins (WhatsApp rules)
+  // Server side: supabase/migrations/2026-12-22-groups-status.sql. Same rules
+  // as app_flutter/lib/data/group_rules.dart: the creator is the first admin
+  // and can't be removed or dismissed; admins add, remove, make / dismiss
+  // admins; anyone can leave. Notices travel as normal encrypted 'text'
+  // messages {t: fallback, sys: {a, u}} so older clients show the fallback.
+
+  /** Line shown for a group notice (port of GroupSys.line), '' when unknown. */
+  groupNoticeText(sys, sender) {
+    if (!sys || typeof sys.a !== 'string') return '';
+    const nm = (id) => (id === this.me?.id ? t('You') : this.nameOf(id));
+    const a = nm(sender), b = typeof sys.u === 'string' ? nm(sys.u) : '';
+    switch (sys.a) {
+      case 'added': return t('{a} added {b}', { a, b });
+      case 'removed': return t('{a} removed {b}', { a, b });
+      case 'left': return t('{a} left', { a });
+      case 'admin': return t('{a} made {b} an admin', { a, b });
+      case 'unadmin': return t('{a} dismissed {b} as admin', { a, b });
+      default: return '';
+    }
+  }
+
+  /** {creator, admins: Set, isAdmin} from the server, or null before the SQL update. */
+  async groupMeta(chatId) {
+    const { data, error } = await this.sb.rpc('vayro_group_meta', { p_chat: chatId });
+    if (error || !data || typeof data !== 'object') { if (error) console.warn('group meta', error.message); return null; }
+    return { creator: data.creator || null, admins: new Set((data.admins || []).map(String)), isAdmin: data.is_admin === true };
+  }
+
+  async sendGroupNotice(chatId, a, u, fallback) {
+    this.memberCache.delete(chatId);
+    await this.send(chatId, 'text', { t: fallback, sys: u ? { a, u } : { a } });
+  }
+
+  groupErr(e) {
+    const s = e?.message || String(e);
+    if (/only group admins/.test(s)) return t('Only group admins can do that');
+    if (/creator/.test(s)) return t('The group creator can’t be removed or dismissed');
+    if (/PGRST202|Could not find the function/.test(s + (e?.code || ''))) return t('This needs a server update (the owner runs the Supabase SQL).');
+    return s;
+  }
+
+  /** Each returns an error to show, or null. */
+  async groupAdd(chatId, ids) {
+    const { error } = await this.sb.rpc('vayro_group_add', { p_chat: chatId, p_users: ids });
+    if (error) return this.groupErr(error);
+    for (const id of ids) await this.sendGroupNotice(chatId, 'added', id, t('{a} added {b}', { a: this.myName(), b: this.nameOf(id) }));
+    await this.loadChats();
+    return null;
+  }
+  async groupRemove(chatId, uid) {
+    // Tell the group first, while the removed person can still read it.
+    await this.sendGroupNotice(chatId, 'removed', uid, t('{a} removed {b}', { a: this.myName(), b: this.nameOf(uid) }));
+    const { error } = await this.sb.rpc('vayro_group_remove', { p_chat: chatId, p_user: uid });
+    this.memberCache.delete(chatId);
+    if (error) return this.groupErr(error);
+    await this.loadChats();
+    return null;
+  }
+  async groupSetAdmin(chatId, uid, admin) {
+    const { error } = await this.sb.rpc('vayro_group_set_admin', { p_chat: chatId, p_user: uid, p_admin: admin });
+    if (error) return this.groupErr(error);
+    const b = this.nameOf(uid), a = this.myName();
+    await this.sendGroupNotice(chatId, admin ? 'admin' : 'unadmin', uid, admin ? t('{a} made {b} an admin', { a, b }) : t('{a} dismissed {b} as admin', { a, b }));
+    return null;
+  }
+  async groupLeave(chatId) {
+    await this.sendGroupNotice(chatId, 'left', null, t('{a} left', { a: this.myName() }));
+    const { error } = await this.sb.rpc('vayro_group_leave', { p_chat: chatId });
+    if (error) return this.groupErr(error);
+    this.memberCache.delete(chatId);
+    if (this.view?.chat.id === chatId) this.closeChat();
+    this.chats.delete(chatId);
+    this.renderChatList(); this.updateTitle();
+    this.loadChats();
+    return null;
+  }
+
   // ---------------------------------------------------------------- SETTINGS
   async openSettings() {
     if (innerWidth <= 768 && this.shell && !this.view) { this.showTab('you'); return; }
@@ -1468,6 +1564,7 @@ class App {
       item('user', t('Edit profile'), () => { close(); this.renderProfileEdit(); }),
       this.me.email ? item('key', t('Change password'), () => this.changePassword()) : null,
       item('star', t('Starred messages'), () => { close(); this.showStarred(); }),
+      item('users', t('New group'), () => { close(); this.newGroup(); }),
       item('archive', t('Archived chats'), () => { close(); this.showTab('chats'); this.showArchived = true; this.renderChatList(); }),
       h('h4', { class: 'set-h' }, t('Privacy')),
       item('eyeOff', t('Hidden chats'), () => { close(); this.setupLock(!this.prefs.lock); }, h('small', null, this.prefs.lock ? (this.prefs.lock.kind === 'pin' ? t('PIN set — change') : t('Password set — change')) : t('Set PIN'))),

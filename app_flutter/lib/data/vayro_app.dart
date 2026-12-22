@@ -713,6 +713,12 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
     if (l['deleted_at'] != null) return l['sender_id'] == uid ? t('You deleted this message') : t('This message was deleted');
     if (c.lastErr != null) return '🔒 ${t('Encrypted message')}';
     final p = c.lastPayload ?? const {};
+    // Group notice ("Ravi added Mira"): the line itself, like the website.
+    final sys = GroupSys.of(p);
+    if (sys != null) {
+      final line = GroupSys.line(sys, (l['sender_id'] as String?) ?? '', (id) => id == uid ? t('You') : nameOf(id), t);
+      if (line.isNotEmpty) return line;
+    }
     final tx = (p['t'] as String?) ?? '';
     final body = tx.isNotEmpty ? tx : mediaLabel(l['kind'] as String?, p['m'] as Map?);
     if (c.isGroup && l['sender_id'] != uid) return '${nameOf(l['sender_id'] as String?).split(' ').first}: $body';
