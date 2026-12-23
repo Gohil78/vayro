@@ -28,6 +28,7 @@ import 'theme.dart';
 import 'widgets/common.dart';
 import 'widgets/emoji_data.dart';
 import 'widgets/message_bubble.dart';
+import 'widgets/swipe_reply.dart';
 import 'widgets/voice.dart';
 
 class ChatScreen extends StatefulWidget {
@@ -247,6 +248,16 @@ class _ChatScreenState extends State<ChatScreen> {
     HapticFeedback.selectionClick();
   }
 
+  /// Reply to [m] (menu "Reply" or a swipe right on the bubble).
+  void _startReply(ChatMessage m) {
+    _c.replyTo = m;
+    _c.editing = null;
+    setState(() {});
+    _focus.requestFocus();
+  }
+
+  static bool _canReply(ChatMessage m) => !(m.deleted || m.row['deleted_at'] != null || m.err != null || m.pending || m.failed);
+
   // ------------------------------------------------------------ message menu
   Future<void> _menu(ChatMessage m) async {
     HapticFeedback.mediumImpact();
@@ -318,10 +329,7 @@ class _ChatScreenState extends State<ChatScreen> {
       case null:
         return;
       case _M.reply:
-        _c.replyTo = m;
-        _c.editing = null;
-        setState(() {});
-        _focus.requestFocus();
+        _startReply(m);
       case _M.copy:
         await Clipboard.setData(ClipboardData(text: m.payload?['t'] as String? ?? ''));
         if (mounted) toast(context, t('Copied'));
@@ -563,7 +571,10 @@ class _ChatScreenState extends State<ChatScreen> {
                                     key: _keyFor(m.id),
                                     duration: const Duration(milliseconds: 300),
                                     decoration: BoxDecoration(color: flash ? vc.read.withValues(alpha: .18) : Colors.transparent, borderRadius: BorderRadius.circular(12)),
-                                    child: MessageBubble(
+                                    child: SwipeToReply(
+                                     enabled: _canReply(m),
+                                     onReply: () => _startReply(m),
+                                     child: MessageBubble(
                                       m: m,
                                       mine: m.senderId == app.uid,
                                       groupStart: start,
@@ -574,6 +585,7 @@ class _ChatScreenState extends State<ChatScreen> {
                                       onReactions: () => _reactionInfo(m),
                                       onQuoteTap: m.row['reply_to'] == null ? null : () => _jumpTo(m.row['reply_to'] as String?),
                                       onFailedTap: () => _menu(m),
+                                    ),
                                     ),
                                   );
                                 },

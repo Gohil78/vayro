@@ -878,7 +878,7 @@ export class ChatView {
   }
 
   startReply(id) {
-    const m = this.msgs.get(id); if (!m || m.row.deleted_at || m.err) return;
+    const m = this.msgs.get(id); if (!m || m.row.deleted_at || m.err || m.pending || m.failed) return;
     this.editing = null;
     this.replyTo = m;
     this.banner.hidden = false;
