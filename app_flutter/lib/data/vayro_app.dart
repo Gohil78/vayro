@@ -123,6 +123,9 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
   /// Hidden chats were unlocked in this session (locks again in background).
   bool hiddenUnlocked = false;
 
+  /// This account is in public.admins (shows the Admin panel in You).
+  bool isAdmin = false;
+
   /// "Vayro Official" announcements (my_announcements), for the Updates tab.
   List<Map<String, dynamic>> announcements = [];
 
@@ -276,6 +279,9 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
       online = true;
       final st = await sb.rpc('my_account_status');
       final status = st is List ? (st.isEmpty ? null : st.first as Map) : st as Map?;
+      // Same check as the website / admin.html: my_account_status.is_admin
+      // (server: public.admins). Every admin action is checked again there.
+      isAdmin = status?['is_admin'] == true;
       if (status?['blocked'] == true) {
         blockedReason = status?['reason'] as String?;
         stage = AppStage.blocked;
@@ -504,6 +510,7 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
         }
         final st = await sb.rpc('my_account_status');
         final status0 = st is List ? (st.isEmpty ? null : st.first as Map) : st as Map?;
+        isAdmin = status0?['is_admin'] == true;
         if (status0?['blocked'] == true) {
           blockedReason = status0?['reason'] as String?;
           stage = AppStage.blocked;
@@ -645,6 +652,7 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
     crypto = null;
     me = null;
     profile = null;
+    isAdmin = false;
     activeElsewhere = false;
     newDeviceNotice = false;
     e2e.clearKeyCache();
