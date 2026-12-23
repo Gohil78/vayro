@@ -6,6 +6,16 @@ current app version (from `app_flutter/pubspec.yaml`) into the GitHub release `l
 and the app shows it under "What's new" when it offers the update.
 Keep the heading format `## X.Y.Z` (the date after it is optional).
 
+## 1.0.12 — 2026-12-23
+
+- New WhatsApp look in dark and light: WhatsApp greens, chat wallpaper colour, green and white message bubbles, grey-blue fields.
+- Chats: "Vayro" title with camera and ⋮ menu (New group, Starred, Requests, Read all), green New chat button, round search bar.
+- Filter chips: All, Unread, Favourites, Groups. Long-press a chat → Add to Favourites.
+- Unread chats show the time and count in green.
+- Website: the same colours and the Favourites chip.
+
+ગુજરાતી: નવો WhatsApp જેવો દેખાવ (ડાર્ક અને લાઇટ), લીલા બટન અને બબલ, અને "મનપસંદ" ફિલ્ટર.
+
 ## 1.0.11 — 2026-12-23
 
 - Private account: You → Account → Account privacy → Private. New people then send a request first; your photo, About and status stay hidden until you accept.

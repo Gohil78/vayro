@@ -337,7 +337,7 @@ class YouCard extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 8, 16, 14),
       decoration: BoxDecoration(
-        color: dark ? const Color(0xFF141414) : card,
+        color: card,
         borderRadius: BorderRadius.circular(26),
         border: dark ? Border.all(color: const Color(0x14FFFFFF)) : null,
       ),
@@ -411,13 +411,13 @@ class AlsoFromYgCard extends StatelessWidget {
   Widget build(BuildContext context) {
     if (apps.isEmpty) return const SizedBox.shrink();
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final circle = dark ? const Color(0xFF232325) : const Color(0xFFF1EFEA);
+    final circle = context.vc.field;
     final ink = Theme.of(context).colorScheme.onSurface;
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 8, 16, 14),
       padding: const EdgeInsets.fromLTRB(0, 16, 0, 14),
       decoration: BoxDecoration(
-        color: dark ? const Color(0xFF141414) : Theme.of(context).colorScheme.surfaceContainerHigh,
+        color: Theme.of(context).colorScheme.surfaceContainerHigh,
         borderRadius: BorderRadius.circular(26),
         border: dark ? Border.all(color: const Color(0x14FFFFFF)) : null,
       ),

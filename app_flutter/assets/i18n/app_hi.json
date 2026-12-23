@@ -159,5 +159,11 @@
  "Private: new people send a request first. Your photo, About and status stay hidden until you accept.": "प्राइवेट: नए लोग पहले अनुरोध भेजते हैं. आपके स्वीकार करने तक आपकी फ़ोटो, About और स्टेटस छिपे रहते हैं.",
  "Public: anyone who finds your username can message you.": "पब्लिक: जो भी आपका यूज़रनेम ढूँढे, आपको मैसेज कर सकता है.",
  "Your account is now private": "आपका अकाउंट अब प्राइवेट है",
- "Your account is now public": "आपका अकाउंट अब पब्लिक है"
+ "Your account is now public": "आपका अकाउंट अब पब्लिक है",
+ "Add to Favourites": "पसंदीदा में जोड़ें",
+ "Remove from Favourites": "पसंदीदा से हटाएँ",
+ "Added to Favourites": "पसंदीदा में जोड़ा",
+ "Removed from Favourites": "पसंदीदा से हटाया",
+ "Favourites": "पसंदीदा",
+ "Read all": "सब पढ़ा गया"
 }

@@ -245,6 +245,7 @@ class App {
     this.p2p?.destroy(); this.p2p = null;
     this.status = null;
     this.contacts?.reset(); this.contacts = null;
+    this._fav = null;
     for (const ch of this.subs) this.sb.removeChannel(ch);
     this.subs = [];
     this.intervals.forEach(clearInterval); this.intervals = [];
@@ -1197,6 +1198,7 @@ class App {
     let list = q ? all.filter(match) : this.showArchived ? archived : all.filter((c) => !P.isArchived(c.id));
     if (this.filter === 'unread') list = list.filter((c) => c.unread || P.get(c.id).marked_unread);
     else if (this.filter === 'groups') list = list.filter((c) => c.is_group);
+    else if (this.filter === 'favourites') list = list.filter((c) => this.isFavourite(c.id));
     const pin = (c) => P.get(c.id).pinned_at;
     list.sort((a, b) => (pin(b) ? 1 : 0) - (pin(a) ? 1 : 0) || (pin(a) && pin(b) ? new Date(pin(b)) - new Date(pin(a)) : 0) || new Date(b.last_message_at) - new Date(a.last_message_at));
     this.renderChips();
@@ -1229,7 +1231,20 @@ class App {
   renderChips() {
     if (!this.chipsEl) return;
     const chip = (id, label) => h('button', { class: 'chip-btn' + (this.filter === id ? ' on' : ''), type: 'button', role: 'tab', 'aria-selected': String(this.filter === id), onclick: () => { this.filter = id; this.renderChatList(); } }, label);
-    this.chipsEl.replaceChildren(chip('all', t('All')), chip('unread', t('Unread')), chip('groups', t('Groups')));
+    this.chipsEl.replaceChildren(chip('all', t('All')), chip('unread', t('Unread')), chip('favourites', t('Favourites')), chip('groups', t('Groups')));
+  }
+
+  // Favourites (WhatsApp chip, 1.0.12): kept on this device, same format as the app.
+  favourites() {
+    if (!this._fav) { try { this._fav = new Set(JSON.parse(localStorage.getItem('vayro.fav.' + this.me.id) || '[]').filter((x) => typeof x === 'string')); } catch { this._fav = new Set(); } }
+    return this._fav;
+  }
+  isFavourite(id) { return this.favourites().has(id); }
+  toggleFavourite(c) {
+    const f = this.favourites(); const added = !f.delete(c.id); if (added) f.add(c.id);
+    localStorage.setItem('vayro.fav.' + this.me.id, JSON.stringify([...f].sort()));
+    toast(added ? t('Added to Favourites') : t('Removed from Favourites'));
+    this.renderChatList();
   }
 
   bannerNode() {
@@ -1277,7 +1292,7 @@ class App {
         // Their photo, with the status ring; tapping it opens the status (else the chat).
         : h('span', { class: 'ci-av', onclick: (e) => { if (openStatusOf(this, c.peer_id)) e.stopPropagation(); } }, ringAvatar(this, c.peer_id, name, 50)),
       h('div', { class: 'ci-body' },
-        h('div', { class: 'ci-top' }, h('span', { class: 'ci-name' }, name), h('time', { class: 'ci-time' }, last ? fmtListTime(last.created_at) : '')),
+        h('div', { class: 'ci-top' }, h('span', { class: 'ci-name' }, name), h('time', { class: 'ci-time' + (unread && !muted ? ' unread' : '') }, last ? fmtListTime(last.created_at) : '')),
         h('div', { class: 'ci-bottom' },
           tick,
           h('span', { class: 'ci-preview' }, preview || (last ? '' : t('No messages yet'))),
@@ -1325,6 +1340,7 @@ class App {
     const blocked = !c.is_group && P.isBlocked(c.peer_id);
     popMenu([
       ['pin', pf.pinned_at ? t('Unpin') : t('Pin'), () => this.togglePin(c)],
+      ['heart', this.isFavourite(c.id) ? t('Remove from Favourites') : t('Add to Favourites'), () => this.toggleFavourite(c)],
       ['bellOff', P.isMuted(c.id) ? t('Unmute') : t('Mute'), () => this.muteChat(c)],
       ['unread', unread ? t('Mark as read') : t('Mark as unread'), () => this.toggleUnread(c)],
       ['archive', pf.archived ? t('Unarchive') : t('Archive'), () => this.setPref(c, { archived: !pf.archived }, pf.archived ? t('Chat unarchived') : t('Chat archived'))],

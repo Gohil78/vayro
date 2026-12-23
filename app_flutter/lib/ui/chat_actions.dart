@@ -13,7 +13,7 @@ import 'hidden_chats.dart';
 import 'profile_screen.dart';
 import 'widgets/common.dart';
 
-enum _A { pin, mute, unread, archive, hide, profile, block, clear, delete }
+enum _A { pin, fav, mute, unread, archive, hide, profile, block, clear, delete }
 
 Future<void> showChatActions(BuildContext context, ChatSummary c) async {
   final app = context.read<VayroApp>();
@@ -24,6 +24,7 @@ Future<void> showChatActions(BuildContext context, ChatSummary c) async {
   final blocked = !c.isGroup && app.isBlocked(c.peerId);
   final a = await actionSheet<_A>(context, header: app.chatName(c), [
     SheetAction(_A.pin, pf.pinnedAt != null ? Icons.push_pin_outlined : Icons.push_pin_rounded, pf.pinnedAt != null ? t('Unpin') : t('Pin')),
+    SheetAction(_A.fav, app.isFavourite(c.id) ? Icons.favorite_rounded : Icons.favorite_border_rounded, app.isFavourite(c.id) ? t('Remove from Favourites') : t('Add to Favourites')),
     SheetAction(_A.mute, pf.muted ? Icons.notifications_active_outlined : Icons.notifications_off_outlined, pf.muted ? t('Unmute') : t('Mute')),
     SheetAction(_A.unread, unread ? Icons.mark_chat_read_outlined : Icons.mark_chat_unread_outlined, unread ? t('Mark as read') : t('Mark as unread')),
     SheetAction(_A.archive, pf.archived ? Icons.unarchive_outlined : Icons.archive_outlined, pf.archived ? t('Unarchive') : t('Archive')),
@@ -38,6 +39,9 @@ Future<void> showChatActions(BuildContext context, ChatSummary c) async {
     case _A.pin:
       final msg = await app.togglePin(c.id);
       if (msg != null && context.mounted) toast(context, msg);
+    case _A.fav:
+      final added = await app.toggleFavourite(c.id);
+      if (context.mounted) toast(context, added ? t('Added to Favourites') : t('Removed from Favourites'));
     case _A.mute:
       await muteFlow(context, c.id);
     case _A.unread:

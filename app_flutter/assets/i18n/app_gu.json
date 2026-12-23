@@ -159,5 +159,11 @@
  "Private: new people send a request first. Your photo, About and status stay hidden until you accept.": "ખાનગી: નવા લોકો પહેલા વિનંતી મોકલે છે. તમે સ્વીકારો ત્યાં સુધી તમારો ફોટો, About અને સ્ટેટસ છુપાયેલા રહે છે.",
  "Public: anyone who finds your username can message you.": "જાહેર: તમારું યુઝરનેમ શોધનાર કોઈપણ તમને મેસેજ કરી શકે છે.",
  "Your account is now private": "તમારું એકાઉન્ટ હવે ખાનગી છે",
- "Your account is now public": "તમારું એકાઉન્ટ હવે જાહેર છે"
+ "Your account is now public": "તમારું એકાઉન્ટ હવે જાહેર છે",
+ "Add to Favourites": "મનપસંદમાં ઉમેરો",
+ "Remove from Favourites": "મનપસંદમાંથી દૂર કરો",
+ "Added to Favourites": "મનપસંદમાં ઉમેર્યું",
+ "Removed from Favourites": "મનપસંદમાંથી દૂર કર્યું",
+ "Favourites": "મનપસંદ",
+ "Read all": "બધું વાંચ્યું"
 }

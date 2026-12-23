@@ -16,6 +16,8 @@ import '../util/format.dart';
 import 'chat_actions.dart';
 import 'hidden_chats.dart';
 import 'new_chat_screen.dart';
+import 'pick_chats_screen.dart';
+import 'settings_screen.dart' show StarredScreen;
 import 'requests_screen.dart';
 import 'theme.dart';
 import 'widgets/common.dart';
@@ -160,7 +162,7 @@ Future<void> cameraShot(BuildContext context) async {
 double _navSpace(BuildContext context) => GlassNavBar.height + 24 + MediaQuery.paddingOf(context).bottom;
 
 // ---------------------------------------------------------------- Chats
-enum _Filter { all, unread, groups }
+enum _Filter { all, unread, favourites, groups }
 
 class _ChatsTab extends StatefulWidget {
   const _ChatsTab({super.key});
@@ -218,6 +220,7 @@ class _ChatsTabState extends State<_ChatsTab> {
     }
     if (_filter == _Filter.unread) list = list.where((c) => c.unread > 0 || app.prefOf(c.id).markedUnread).toList();
     if (_filter == _Filter.groups) list = list.where((c) => c.isGroup).toList();
+    if (_filter == _Filter.favourites) list = list.where((c) => app.isFavourite(c.id)).toList();
 
     return PopScope(
       canPop: !archived,
@@ -231,7 +234,9 @@ class _ChatsTabState extends State<_ChatsTab> {
           behavior: HitTestBehavior.opaque,
           onLongPress: archived ? null : _titleLongPress,
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-            Text(archived ? t('Archived') : t('Chats'), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 28)),
+            // WhatsApp top bar: the app name (green in light mode), not "Chats".
+            Text(archived ? t('Archived') : 'Vayro',
+                style: TextStyle(fontWeight: archived ? FontWeight.w500 : FontWeight.w700, fontSize: archived ? 20 : 26, letterSpacing: archived ? 0 : -.3, color: archived || Theme.of(context).brightness == Brightness.dark ? null : vc.accent)),
             // No error screens offline: a quiet line under the title, like WhatsApp.
             if (app.netLine != null)
               Row(mainAxisSize: MainAxisSize.min, children: [
@@ -243,9 +248,44 @@ class _ChatsTabState extends State<_ChatsTab> {
         ),
         actions: [
           IconButton(tooltip: t('Camera'), icon: const Icon(Icons.photo_camera_outlined), onPressed: () => cameraShot(context)),
-          IconButton(tooltip: t('New chat'), icon: const Icon(Icons.add_comment_outlined), onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const NewChatScreen()))),
+          PopupMenuButton<String>(
+            tooltip: t('More'),
+            icon: const Icon(Icons.more_vert_rounded),
+            onSelected: (v) {
+              final nav = Navigator.of(context);
+              switch (v) {
+                case 'group':
+                  nav.push(MaterialPageRoute<void>(builder: (_) => const NewGroupScreen()));
+                case 'starred':
+                  nav.push(MaterialPageRoute<void>(builder: (_) => const StarredScreen()));
+                case 'requests':
+                  nav.push(MaterialPageRoute<void>(builder: (_) => const RequestsScreen()));
+                case 'read':
+                  for (final c in app.visibleChats()) {
+                    if (c.unread > 0 || app.prefOf(c.id).markedUnread) app.toggleUnread(c.id);
+                  }
+              }
+            },
+            itemBuilder: (_) => [
+              PopupMenuItem(value: 'group', child: Text(t('New group'))),
+              PopupMenuItem(value: 'starred', child: Text(t('Starred messages'))),
+              if (app.privacyReady) PopupMenuItem(value: 'requests', child: Text(t('Requests'))),
+              PopupMenuItem(value: 'read', child: Text(t('Read all'))),
+            ],
+          ),
         ],
       ),
+      floatingActionButton: archived
+          ? null
+          : Padding(
+              padding: EdgeInsets.only(bottom: _navSpace(context) - 16),
+              child: FloatingActionButton(
+                heroTag: 'new-chat',
+                tooltip: t('New chat'),
+                onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const NewChatScreen())),
+                child: const Icon(Icons.add_comment_rounded),
+              ),
+            ),
       body: RefreshIndicator(
         onRefresh: () => _refresh(app),
         child: CustomScrollView(controller: _scroll, physics: const AlwaysScrollableScrollPhysics(), slivers: [
@@ -268,7 +308,7 @@ class _ChatsTabState extends State<_ChatsTab> {
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 4),
                     child: ChoiceChip(
-                      label: Text(switch (f) { _Filter.all => t('All'), _Filter.unread => t('Unread'), _Filter.groups => t('Groups') }),
+                      label: Text(switch (f) { _Filter.all => t('All'), _Filter.unread => t('Unread'), _Filter.favourites => t('Favourites'), _Filter.groups => t('Groups') }),
                       selected: _filter == f,
                       showCheckmark: false,
                       onSelected: (_) => setState(() => _filter = f),
@@ -383,7 +423,8 @@ class ChatTile extends StatelessWidget {
     return ListTile(
       onTap: onTap,
       onLongPress: onLongPress,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      minVerticalPadding: 10,
       leading: chat.isGroup
           ? Avatar(name: name, url: null, id: chat.id, group: true)
           : GestureDetector(
@@ -392,12 +433,13 @@ class ChatTile extends StatelessWidget {
               child: RingAvatar(userId: chat.peerId, name: name, url: app.avatarUrl(peer)),
             ),
       title: Row(children: [
-        Expanded(child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600))),
-        Text(fmtListTime(chat.lastMessageAt), style: TextStyle(fontSize: 12, color: unread ? Theme.of(context).colorScheme.onSurface : vc.muted, fontWeight: unread ? FontWeight.w600 : null)),
+        Expanded(child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w500, fontSize: 16.5))),
+        // WhatsApp: the time turns green while there are unread messages.
+        Text(fmtListTime(chat.lastMessageAt), style: TextStyle(fontSize: 12, color: unread && !pref.muted ? vc.badge : vc.muted, fontWeight: unread ? FontWeight.w600 : null)),
       ]),
       subtitle: Row(children: [
         if (tick != Tick.none) Padding(padding: const EdgeInsets.only(right: 3), child: Ticks(tick)),
-        Expanded(child: Text(app.lastPreview(chat), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: vc.muted))),
+        Expanded(child: Text(app.lastPreview(chat), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: vc.muted, fontSize: 14.5))),
         if (!chat.isGroup && app.isBlocked(chat.peerId)) Padding(padding: const EdgeInsets.only(left: 4), child: Icon(Icons.block_rounded, size: 16, color: vc.muted)),
         if (pref.muted) Padding(padding: const EdgeInsets.only(left: 4), child: Icon(Icons.volume_off_rounded, size: 16, color: vc.muted)),
         if (pref.pinnedAt != null) Padding(padding: const EdgeInsets.only(left: 4), child: Icon(Icons.push_pin_rounded, size: 16, color: vc.muted)),
