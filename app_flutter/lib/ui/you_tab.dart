@@ -541,6 +541,20 @@ class AccountScreen extends StatelessWidget {
         YouItem(icon: Icons.lock_reset_rounded, label: t('Change password'), onTap: changePasswordSheet),
       ]),
       YouCard(items: [
+        YouItem(
+          icon: app.isPrivateAccount ? Icons.lock_outline_rounded : Icons.public_rounded,
+          label: t('Account privacy'),
+          subtitle: app.privacyReady ? null : t('Available after the next server update.'),
+          value: app.isPrivateAccount ? t('Private') : t('Public'),
+          onTap: (c) {
+            if (app.privacyReady) accountPrivacySheet(c);
+          },
+        ),
+      ]),
+      _note(context, app.isPrivateAccount
+          ? t('Private: new people send a request first. Your photo, About and status stay hidden until you accept.')
+          : t('Public: anyone who finds your username can message you.')),
+      YouCard(items: [
         YouItem(icon: Icons.download_rounded, label: t('Download my data'), onTap: exportDataFlow),
         YouItem(icon: Icons.delete_forever_outlined, label: t('Delete my account and all data'), danger: true, onTap: deleteAccountFlow),
       ]),
@@ -781,5 +795,21 @@ class HelpScreen extends StatelessWidget {
         ]),
         _note(context, t('For files over 50 MB (sent phone to phone), use the website for now.')),
       ]);
+  }
+}
+
+/// Settings > Account > Account privacy: Public / Private.
+Future<void> accountPrivacySheet(BuildContext context) async {
+  final app = context.read<VayroApp>();
+  final v = await actionSheet<bool>(context, header: t('Account privacy'), [
+    SheetAction(false, !app.isPrivateAccount ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded, t('Public')),
+    SheetAction(true, app.isPrivateAccount ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded, t('Private')),
+  ]);
+  if (v == null || v == app.isPrivateAccount) return;
+  try {
+    await app.setPrivateAccount(v);
+    if (context.mounted) toast(context, v ? t('Your account is now private') : t('Your account is now public'));
+  } catch (e) {
+    if (context.mounted) toast(context, e.toString());
   }
 }

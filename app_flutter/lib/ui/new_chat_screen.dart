@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../data/models.dart';
+import '../data/privacy.dart';
 import '../data/vayro_app.dart';
 import '../i18n/i18n.dart';
 import 'hidden_chats.dart';
@@ -62,6 +63,13 @@ class _NewChatScreenState extends State<NewChatScreen> {
     final app = context.read<VayroApp>();
     try {
       app.profiles[u['id'] as String] = app.profiles[u['id']]?.merge(u) ?? Profile(u);
+      // Private accounts: ask first ("Request sent"); public ones open at once.
+      final reach = await app.requestContact(u['id'] as String);
+      if (reach != ReachResult.accepted) {
+        if (mounted) toast(context, reach == ReachResult.blocked ? t('You can’t message this person') : t('Request sent'));
+        if (mounted) setState(() {});
+        return;
+      }
       final cid = await app.startDirectChat(u['id'] as String);
       final chat = cid == null ? null : app.chats[cid];
       if (!mounted) return;
@@ -111,11 +119,14 @@ class _NewChatScreenState extends State<NewChatScreen> {
                           itemCount: _results.length,
                           itemBuilder: (_, i) {
                             final u = _results[i];
-                            final p = Profile(u);
+                            final p = app.profiles[u['id']]?.merge(u) ?? Profile(u);
+                            final hidden = app.detailsHidden(p);
+                            final sent = app.requestSentTo(p.id);
                             return ListTile(
                               leading: Avatar(name: p.name, url: app.avatarUrl(p), id: p.id, size: 42),
                               title: Text(p.name),
-                              subtitle: Text('@${p.username ?? ''}${(p.about ?? '').isNotEmpty ? ' · ${p.about}' : ''}', maxLines: 1, overflow: TextOverflow.ellipsis),
+                              subtitle: Text('@${p.username ?? ''}${(p.about ?? '').isNotEmpty && !hidden ? ' · ${p.about}' : ''}', maxLines: 1, overflow: TextOverflow.ellipsis),
+                              trailing: sent ? Text(t('Request sent'), style: TextStyle(color: vc.muted, fontSize: 13)) : (hidden ? Icon(Icons.lock_outline_rounded, size: 18, color: vc.muted) : null),
                               onTap: () => _start(u),
                             );
                           },

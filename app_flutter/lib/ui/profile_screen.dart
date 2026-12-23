@@ -16,6 +16,7 @@ import '../i18n/i18n.dart';
 import '../util/format.dart';
 import 'chat_actions.dart';
 import 'hidden_chats.dart';
+import 'requests_screen.dart';
 import 'theme.dart';
 import 'widgets/common.dart';
 
@@ -128,7 +129,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
             if (!blocked) _Act(icon: Icons.call_outlined, label: t('Voice'), onTap: () => startCall(context, widget.uid, video: false)),
             if (!blocked) _Act(icon: Icons.videocam_outlined, label: t('Video'), onTap: () => startCall(context, widget.uid, video: true)),
           ]),
-        _Card(title: t('About'), child: Text((p?.about ?? '').isEmpty ? '—' : p!.about!)),
+        if (c == null && widget.uid != app.uid && !blocked)
+          Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            app.requestSentTo(widget.uid)
+                ? _Act(icon: Icons.schedule_rounded, label: t('Request sent'), onTap: () {})
+                : _Act(icon: Icons.chat_bubble_outline_rounded, label: t('Message'), onTap: () => messageOrRequest(context, widget.uid)),
+          ]),
+        app.detailsHidden(p)
+            ? _Card(title: t('About'), child: Row(children: [Icon(Icons.lock_outline_rounded, size: 16, color: vc.muted), const SizedBox(width: 6), Expanded(child: Text(t('This account is private'), style: TextStyle(color: vc.muted)))]))
+            : _Card(title: t('About'), child: Text((p?.about ?? '').isEmpty ? '—' : p!.about!)),
         if (c != null) _Card(title: t('Media, links and docs'), child: _mediaGrid(context)),
         if (c != null && app.crypto != null && p?.currentKeyId != null) _safety(context, app, p),
         if (c != null)
@@ -480,7 +489,7 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
           ListTile(
             leading: Avatar(name: app.nameOf(m.uid), url: app.avatarUrl(m.profile), id: m.uid, size: 40),
             title: Text(m.uid == app.uid ? t('You') : app.nameOf(m.uid)),
-            subtitle: m.profile?.about?.isNotEmpty == true ? Text(m.profile!.about!, maxLines: 1, overflow: TextOverflow.ellipsis) : null,
+            subtitle: m.profile?.about?.isNotEmpty == true && !app.detailsHidden(m.profile) ? Text(m.profile!.about!, maxLines: 1, overflow: TextOverflow.ellipsis) : null,
             trailing: _isAdmin(m)
                 ? Container(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
