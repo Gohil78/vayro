@@ -27,6 +27,9 @@ class P2pProto {
   /// channel above 16 MB).
   static const high = 8 * 1024 * 1024;
 
+  /// bufferedAmountLowThreshold: wake the sender below this.
+  static const low = 4 * 1024 * 1024;
+
   /// Max bytes sent but not yet on the receiver's disk.
   static const window = 64 * 1024 * 1024;
 

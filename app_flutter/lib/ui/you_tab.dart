@@ -17,6 +17,7 @@ import '../data/vayro_app.dart';
 import '../i18n/i18n.dart';
 import '../push/notifier.dart';
 import '../util/format.dart';
+import 'admin_screen.dart';
 import 'hidden_chats.dart';
 import 'home_screen.dart' show ChatTile;
 import 'pick_chats_screen.dart';
@@ -76,6 +77,8 @@ List<List<YouItem>> youSections(BuildContext context, VayroApp app) {
       YouItem(icon: Icons.notifications_none_rounded, label: t('Notifications'), onTap: (c) => _push(c, const NotificationsScreen())),
       YouItem(icon: Icons.swap_vert_rounded, label: t('Storage and data'), onTap: (c) => _push(c, const StorageScreen())),
     ],
+    // Admins only (same check as the website: my_account_status.is_admin).
+    if (app.isAdmin) [YouItem(icon: Icons.admin_panel_settings_outlined, label: t('Admin panel'), onTap: (c) => _push(c, const AdminScreen()))],
     [
       YouItem(icon: Icons.help_outline_rounded, label: t('Help and feedback'), onTap: (c) => _push(c, const HelpScreen())),
       YouItem(icon: Icons.favorite_border_rounded, label: t('Invite a friend'), onTap: inviteFriend),

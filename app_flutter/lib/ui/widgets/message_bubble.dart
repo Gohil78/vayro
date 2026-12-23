@@ -6,7 +6,6 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:file_picker/file_picker.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -524,13 +523,11 @@ class P2pFileView extends StatelessWidget {
   }
 
   Future<void> _pickAgain(BuildContext context, P2pRecord rec) async {
-    final files = await FilePicker.pickFiles();
+    final files = await pickFilesNoCopy();
     if (files.isEmpty || !context.mounted) return;
     final f = files.first;
-    final size = await f.length() ?? -1;
-    if (!context.mounted) return;
-    final path = size == rec.size && f.name == rec.name ? await localFileOf(f.path, f.name, f.readAsByteStream) : null;
-    if (!context.mounted) return;
+    final size = f.size;
+    final path = size == rec.size && f.name == rec.name ? f.source : null;
     if (path == null || !context.read<VayroApp>().p2p.fileAgain(rec, path, f.name, size)) {
       toast(context, t('That is not the same file ({name}, {size})', {'name': rec.name, 'size': fmtSize(rec.size)}));
     }

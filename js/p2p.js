@@ -30,6 +30,8 @@ const MAXQ = 15 * 1024 * 1024;      // Chrome refuses send() above 16 MB queued
 const LOW = 4 * 1024 * 1024;        // bufferedAmountLowThreshold
 const WINDOW = 64 * 1024 * 1024;    // max bytes in flight (sent, not yet on the receiver's disk)
 const ACK_EVERY = 4 * 1024 * 1024;
+export const STALL_MS = 45000;           // no bytes moved this long while active: reconnect + resume
+export const stalled = (last, now = Date.now()) => now - last > STALL_MS;
 
 function iceServers() {
   const list = [...CONFIG.ICE_SERVERS];
@@ -194,6 +196,10 @@ export class P2P {
       else if (st === 'disconnected') { clearTimeout(s.dct); s.dct = setTimeout(() => { if (pc.connectionState !== 'connected') this.drop(s, 'disconnected'); }, 8000); }
     };
     s.connectTimer = setTimeout(() => { if (rec.status === 'connecting') this.drop(s, 'timeout'); }, 30000);
+    // Stall watchdog (same as the app): an active transfer that stopped
+    // moving for 45 s reconnects and resumes from the bytes on disk.
+    s.lastProgress = Date.now();
+    s.watch = setInterval(() => { if (!s.dead && rec.status === 'active' && !rec.paused && stalled(s.lastProgress)) this.drop(s, 'stall'); }, 5000);
     this.keep();
     return s;
   }
@@ -228,20 +234,21 @@ export class P2P {
     const dc = s.dc, rec = s.rec;
     dc.binaryType = 'arraybuffer';
     dc.bufferedAmountLowThreshold = LOW;
-    dc.onbufferedamountlow = () => this.pump(s);
+    dc.onbufferedamountlow = () => { s.lastProgress = Date.now(); this.pump(s); };
     dc.onclose = () => this.drop(s, 'closed');
     dc.onmessage = (e) => {
       if (typeof e.data !== 'string') return;
       let m; try { m = JSON.parse(e.data); } catch { return; }
       if (m.t === 'start') {
         clearTimeout(s.connectTimer);
-        s.sent = s.acked = Math.max(0, Math.min(m.offset || 0, rec.size));
+        s.sent = s.acked = Math.max(0, Math.min(m.offset || 0, rec.size)); s.lastProgress = Date.now();
         rec.done = s.acked; rec.status = 'active'; s.lastB = s.acked; s.lastT = Date.now();
         const max = s.pc.sctp?.maxMessageSize;
         s.chunk = max && max > 1024 ? Math.min(CHUNK, max) : CHUNK;
         this.update(rec); this.pump(s);
       } else if (m.t === 'ack') {
-        s.acked = m.n; rec.done = m.n; this.speed(s); this.update(rec); this.pump(s);
+        if (m.n > s.acked) s.lastProgress = Date.now();
+        s.acked = Math.max(0, Math.min(m.n, rec.size)); rec.done = s.acked; this.speed(s); this.update(rec); this.pump(s);
       } else if (m.t === 'done') {
         rec.done = rec.size; rec.status = 'done'; rec.at = Date.now(); this.save(); this.update(rec);
         this.drop(s, 'done', true);
@@ -309,9 +316,14 @@ export class P2P {
       s.chain = s.chain.then(async () => {
         if (s.dead) return;
         await s.writer.write(u8);
-        s.written += n; rec.done = s.written;
+        s.written += n; rec.done = s.written; s.lastProgress = Date.now();
         if (s.written - s.lastAck >= ACK_EVERY) { s.lastAck = s.written; if (dc.readyState === 'open') dc.send(JSON.stringify({ t: 'ack', n: s.written })); this.speed(s); this.update(rec); this.save(); }
-      }).catch((err) => { console.warn('p2p write', err); rec.note = String(err.message || err); this.drop(s, 'write'); });
+      }).catch((err) => {
+        console.warn('p2p write', err);
+        // A full disk won't get better by reconnecting: stop and say so.
+        if (/space|quota/i.test(String(err.message || err.name || err))) { rec.status = 'error'; rec.note = t('Not enough storage on this device'); this.drop(s, 'write', true); return; }
+        rec.note = String(err.message || err); this.drop(s, 'write');
+      });
     };
   }
 
@@ -330,7 +342,7 @@ export class P2P {
   drop(s, why, quiet = false) {
     if (s.dead) return; s.dead = true;
     if (!['done', 'replaced'].includes(why) && s.rec.status !== 'done') console.warn('p2p drop', s.role, why);
-    clearTimeout(s.connectTimer); clearTimeout(s.dct);
+    clearTimeout(s.connectTimer); clearTimeout(s.dct); clearInterval(s.watch);
     if (this.sess.get(s.rec.id) === s) this.sess.delete(s.rec.id);
     try { s.dc && (s.dc.onmessage = s.dc.onclose = s.dc.onopen = s.dc.onbufferedamountlow = null); s.dc?.close(); } catch {}
     try { s.pc.onconnectionstatechange = null; s.pc.close(); } catch {}

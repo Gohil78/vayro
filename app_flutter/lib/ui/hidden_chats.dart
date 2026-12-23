@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../data/biometric.dart';
 import '../data/hidden_lock.dart';
 import '../data/models.dart';
 import '../data/vayro_app.dart';
@@ -13,11 +14,14 @@ import 'chat_screen.dart';
 import 'theme.dart';
 import 'widgets/common.dart';
 
-/// Opens a chat, asking for the hidden-chats PIN first when needed.
-Future<void> openChat(BuildContext context, ChatSummary c, {bool replace = false, (String, Uint8List)? sendOnOpen}) async {
+/// Opens a chat. A hidden (locked) chat asks for the fingerprint or the
+/// PIN / password every time it is opened, from the chat list, a
+/// notification, search, starred, calls or a profile. Only a chat opened
+/// from the Hidden chats list (just unlocked) skips the second ask.
+Future<void> openChat(BuildContext context, ChatSummary c, {bool replace = false, (String, Uint8List)? sendOnOpen, bool fromHiddenList = false}) async {
   final app = context.read<VayroApp>();
-  if (app.needsUnlock(c.id)) {
-    final ok = await unlockHiddenDialog(context);
+  if (app.prefOf(c.id).hidden && !(fromHiddenList && app.hiddenUnlocked)) {
+    final ok = await unlockHiddenDialog(context, always: true);
     if (!ok || !context.mounted) return;
   }
   if (app.prefOf(c.id).markedUnread) app.setPref(c.id, {'marked_unread': false});
@@ -168,16 +172,27 @@ class _LockSetupState extends State<_LockSetup> {
   }
 }
 
-/// Ask for the PIN / password. True when unlocked (or there is no lock).
-Future<bool> unlockHiddenDialog(BuildContext context) async {
+/// Ask for the fingerprint or the PIN / password. True when unlocked (or
+/// there is no lock at all). [always] asks even when hidden chats were
+/// unlocked a moment ago (opening one hidden chat).
+Future<bool> unlockHiddenDialog(BuildContext context, {bool always = false}) async {
   final app = context.read<VayroApp>();
-  if (app.hiddenLock == null || app.hiddenUnlocked) return true;
-  final r = await showModalBottomSheet<bool>(context: context, isScrollControlled: true, builder: (_) => const _Unlock());
+  if (!always && app.hiddenUnlocked) return true;
+  final bio = await Biometric.available();
+  if (!context.mounted) return false;
+  if (app.hiddenLock == null) {
+    if (!bio) return true; // nothing to ask with
+    final ok = await Biometric.authenticate(t('Unlock hidden chats'));
+    if (ok) app.unlockHiddenBiometric();
+    return ok;
+  }
+  final r = await showModalBottomSheet<bool>(context: context, isScrollControlled: true, builder: (_) => _Unlock(biometric: bio));
   return r == true;
 }
 
 class _Unlock extends StatefulWidget {
-  const _Unlock();
+  const _Unlock({this.biometric = false});
+  final bool biometric;
   @override
   State<_Unlock> createState() => _UnlockState();
 }
@@ -191,6 +206,21 @@ class _UnlockState extends State<_Unlock> {
   void dispose() {
     _c.dispose();
     super.dispose();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    // Fingerprint first (like WhatsApp's chat lock); the PIN field stays.
+    if (widget.biometric) WidgetsBinding.instance.addPostFrameCallback((_) => _bio());
+  }
+
+  Future<void> _bio() async {
+    if (_busy) return;
+    final ok = await Biometric.authenticate(t('Unlock hidden chats'));
+    if (!mounted || !ok) return;
+    context.read<VayroApp>().unlockHiddenBiometric();
+    Navigator.pop(context, true);
   }
 
   Future<void> _go() async {
@@ -236,6 +266,10 @@ class _UnlockState extends State<_Unlock> {
           onPressed: _busy ? null : _go,
           child: _busy ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)) : Text(t('Unlock')),
         ),
+        if (widget.biometric) ...[
+          const SizedBox(height: 6),
+          TextButton.icon(onPressed: _busy ? null : _bio, icon: const Icon(Icons.fingerprint_rounded), label: Text(t('Use fingerprint'))),
+        ],
       ]),
     );
   }
@@ -292,7 +326,7 @@ class HiddenChatsScreen extends StatelessWidget {
                 },
               ),
             ]),
-            onTap: () => openChat(context, c),
+            onTap: () => openChat(context, c, fromHiddenList: true),
           ),
         const Divider(),
         ListTile(

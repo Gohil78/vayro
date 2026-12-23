@@ -88,6 +88,8 @@ kotlin {
 
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
+    // local_auth: the biometric prompt needs an AppCompat LaunchTheme (Android 8 and below)
+    implementation("androidx.appcompat:appcompat:1.7.1")
 }
 
 flutter {

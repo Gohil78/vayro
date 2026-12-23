@@ -6,6 +6,17 @@ current app version (from `app_flutter/pubspec.yaml`) into the GitHub release `l
 and the app shows it under "What's new" when it offers the update.
 Keep the heading format `## X.Y.Z` (the date after it is optional).
 
+## 1.0.9 — 2026-12-23
+
+- You stay signed in until you tap Sign out, even after days offline; the app refreshes your session by itself.
+- Swipe a message to the right to reply to it, like WhatsApp.
+- Hidden chats ask for your fingerprint (or PIN) every time you open one — from the list, a notification, search, starred messages or calls.
+- Very big files (up to 1.5 GB) send phone-to-phone without filling the phone's memory, keep going in the background, and resume after a network drop.
+- Admins: the admin panel (stats, users, block/unblock, announcements, YG apps) is now in the app under You.
+- Website: stays signed in, hidden chats ask the PIN every time, big transfers resume after a stall.
+
+ગુજરાતી: હવે સાઇન આઉટ ન કરો ત્યાં સુધી સાઇન-ઇન રહેશો; મેસેજ જમણી બાજુ સ્વાઇપ કરી જવાબ આપો; છુપાયેલી ચૅટ દરેક વખતે ફિંગરપ્રિન્ટ/PIN માંગે છે; 1.5 GB સુધીની ફાઇલ મોકલો.
+
 ## 1.0.8 — 2026-12-23
 
 - Offline mode: Vayro opens without internet and shows your chats, messages, profile photos, Updates and statuses from last time. A quiet "Waiting for network…" line shows instead of an error, and messages you write go out by themselves when the network is back.

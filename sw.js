@@ -1,6 +1,6 @@
 // Vayro service worker: offline app shell + CDN module cache.
 // Bump VERSION when you change files so phones pick up the update.
-const VERSION = 'hush-v3.4.0'; // 1.0.8: offline mode (cached chats/messages/statuses), avatar cache
+const VERSION = 'hush-v3.5.0'; // 1.0.9: stay signed in, hidden-chat PIN every time, big-file stall watchdog
 const SHELL = [
   './', './index.html', './privacy.html', './manifest.webmanifest', './config.js',
   './css/app.css',

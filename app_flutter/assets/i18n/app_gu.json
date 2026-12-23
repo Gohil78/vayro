@@ -131,5 +131,11 @@
  "{a} made {b} an admin": "{a} એ {b} ને ઍડમિન બનાવ્યા",
  "{a} removed {b}": "{a} એ {b} ને કાઢ્યા",
  "Waiting for network…": "નેટવર્કની રાહ જોઈ રહ્યા છીએ…",
- "No internet connection. Vayro connects by itself when the network is back.": "ઇન્ટરનેટ કનેક્શન નથી. નેટવર્ક પાછું આવશે ત્યારે Vayro જાતે કનેક્ટ થઈ જશે."
+ "No internet connection. Vayro connects by itself when the network is back.": "ઇન્ટરનેટ કનેક્શન નથી. નેટવર્ક પાછું આવશે ત્યારે Vayro જાતે કનેક્ટ થઈ જશે.",
+ "Not enough storage on this device": "આ ડિવાઇસમાં પૂરતી જગ્યા નથી",
+ "Unlock hidden chats": "છુપાયેલી ચેટ ખોલો",
+ "Use fingerprint": "ફિંગરપ્રિન્ટ વાપરો",
+ "Sending": "મોકલી રહ્યું છે",
+ "Receiving": "મેળવી રહ્યું છે",
+ "Admin panel": "એડમિન પેનલ"
 }

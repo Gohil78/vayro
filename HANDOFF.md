@@ -46,3 +46,11 @@ See the "Progress log" below (newest last). Anything not marked done there is st
   - App (c3de9d9): offline mode (`offline_cache.dart`, `outbox.dart`, `avatar_cache.dart`), status rings, "Waiting for network…" line.
   - Web: `js/offline.js` (`addCachedMsg`, encrypted IndexedDB cache), `status.js` loadCached/save/reset, chatview falls back to cached messages offline, outbox uses `app.netState`, sw.js `hush-v3.4.0` (+ offline.js, `hush-avatars` cache for public avatars, wiped on sign out), CSS `.net-line`, `.spinner.tiny`, subtle `.offline-bar`.
   - Tests: flutter analyze clean, flutter test 102 passed; headless harness `/workspace/work/pw/offline.mjs` (offline reload shows cached list + messages, header line, back online after probe) all pass.
+
+
+## Progress log 2026-12-23 (after 1.0.8)
+- Phase A done: PR #7 merged (9abbc4b), release latest = Vayro Android 1.0.8, Pages sw.js hush-v3.4.0.
+- Branch feature/stay-signed-in-1.0.9 (7850f26): B1 stay signed in, B2 swipe to reply, B3 fingerprint/PIN every time for hidden chats (FlutterFragmentActivity, AppCompat theme), B4 large-file streaming/resume/TransferService. CI on 7850f26 not yet confirmed.
+- B5 admin panel WIP is on branch wip/admin-panel (not CI-triggered): admin_api.dart, admin_screen.dart, admin_test.dart (fails: "A Timer is still pending" from delayed dialog controller dispose), you_tab row gated on is_admin. Merge it into the feature branch after fixing the test.
+- Still to do: B6 login with key, B7 status viewer + background upload, B8 Public/Private accounts (+SQL migration file for the user to run; no Supabase token available), B9 WhatsApp-exact UI overhaul. Then 1.0.9 (split 1.0.10 if needed), PR, merge, verify release + new sw.js cache version.
+- Tooling: Flutter 3.50.3 tarball in /tmp/flutter with Dart 3.14.3 linux-arm64 sdk swapped in and flutter_tools.snapshot deleted; run flutter test in batches (~115 s per shell call). Playwright Chromium with LD_LIBRARY_PATH to extracted libatk/libatspi/libxcomposite/libxdamage in /tmp/xlibs. Every t() string needs app_gu.json + app_hi.json entries.
