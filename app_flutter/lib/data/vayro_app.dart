@@ -28,6 +28,7 @@ import 'message_crypto.dart';
 import 'models.dart';
 import 'offline_cache.dart';
 import 'outbox.dart';
+import 'privacy.dart';
 import 'p2p.dart';
 import 'secure_store.dart';
 import 'status_store.dart';
@@ -114,6 +115,9 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
   final Map<String, Profile> profiles = {};
   final Map<String, ChatPref> prefs = {};
   final Set<String> blocked = {};
+
+  /// Contact requests I sent or received (private accounts, 1.0.11).
+  final List<ContactRequest> contactRequests = [];
   bool chatsLoaded = false;
   bool resumed = true;
 
@@ -145,6 +149,7 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
   final Set<String> _seenInserts = {};
   RealtimeChannel? _db;
   RealtimeChannel? _prefsCh;
+  RealtimeChannel? _reqCh;
   RealtimeChannel? _presence;
 
   /// True while the realtime channel for new messages is joined. When it is
@@ -422,6 +427,7 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
     await _loadCached();
     if (offlineKey == null) {
       await _loadPrefs();
+      unawaited(loadContactRequests());
     } else {
       await _loadPrefsLocal();
     }
@@ -519,6 +525,7 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
         }
         await _ensureDeviceKey();
         await _loadPrefs();
+        unawaited(loadContactRequests());
         _bootedOffline = false;
         unawaited(Notifier.requestPermission().then((_) => Notifier.registerPush(sb)));
       }
@@ -539,10 +546,10 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
 
   void _rejoinRealtime() {
     if (realtimeOk) return;
-    for (final ch in [_db, _prefsCh]) {
+    for (final ch in [_db, _prefsCh, _reqCh]) {
       if (ch != null) sb.removeChannel(ch);
     }
-    _db = _prefsCh = null;
+    _db = _prefsCh = _reqCh = null;
     _subscribe();
     final pres = _presence;
     if (pres != null) {
@@ -620,10 +627,10 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
       p2p.destroy();
       status.reset();
     }
-    for (final ch in [_db, _prefsCh, _presence]) {
+    for (final ch in [_db, _prefsCh, _reqCh, _presence]) {
       if (ch != null) sb.removeChannel(ch);
     }
-    _db = _prefsCh = _presence = null;
+    _db = _prefsCh = _reqCh = _presence = null;
     realtimeOk = false;
     _pollTimer?.cancel();
     _seenTimer?.cancel();
@@ -642,6 +649,7 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
     profiles.clear();
     prefs.clear();
     blocked.clear();
+    contactRequests.clear();
     hiddenLock = null;
     hiddenUnlocked = false;
     announcements = [];
@@ -1003,6 +1011,16 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
         final id = p['id'] as String;
         profiles[id] = profiles[id]?.merge(p) ?? Profile(p);
       }
+      if (privacyReady) {
+        // Separate query: the column only exists after the 2026-12-23 SQL.
+        try {
+          final types = await sb.from('profiles').select('id,account_type').inFilter('id', part);
+          for (final p in types) {
+            final id = p['id'] as String;
+            profiles[id] = profiles[id]?.merge(p) ?? Profile(p);
+          }
+        } catch (_) {}
+      }
     }
   }
 
@@ -1038,7 +1056,77 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
 
   String chatName(ChatSummary c) => c.isGroup ? (c.title?.isNotEmpty == true ? c.title! : t('Group')) : nameOf(c.peerId);
 
-  String? avatarUrl(Profile? p) => p?.avatarPath == null ? null : sb.storage.from('avatars').getPublicUrl(p!.avatarPath!);
+  String? avatarUrl(Profile? p) => p?.avatarPath == null || detailsHidden(p) ? null : sb.storage.from('avatars').getPublicUrl(p!.avatarPath!);
+
+  // ------------------------------------------------------------ private accounts (1.0.11)
+  /// True once the server has profiles.account_type (the 2026-12-23 SQL ran).
+  bool get privacyReady => Privacy.supported(profile?.raw);
+  bool get isPrivateAccount => Privacy.isPrivate(profile?.raw);
+
+  bool hasDirectChatWith(String id) => chats.values.any((c) => !c.isGroup && c.peerId == id);
+
+  /// Photo / About of a private account stay hidden until they accept.
+  bool detailsHidden(Profile? p) =>
+      Privacy.detailsHidden(me: me?.id, p: p, supported: privacyReady, directChat: p != null && hasDirectChatWith(p.id), requests: contactRequests);
+
+  List<ContactRequest> get incomingRequests => me == null ? const [] : Privacy.incoming(uid, contactRequests);
+  bool requestSentTo(String other) => me != null && Privacy.requestSentTo(uid, other, contactRequests);
+
+  Future<void> loadContactRequests() async {
+    if (me == null || !privacyReady) return;
+    try {
+      final rows = await sb.from('contact_requests').select().order('created_at', ascending: false).limit(200);
+      contactRequests
+        ..clear()
+        ..addAll(rows.map(ContactRequest.new));
+      await _loadProfiles(contactRequests.map((r) => r.other(uid)));
+      _subscribeRequests();
+      notifyListeners();
+    } catch (e) {
+      debugPrint('contact requests: $e');
+    }
+  }
+
+  void _subscribeRequests() {
+    if (_reqCh != null) return;
+    _reqCh = sb
+        .channel('requests:$uid')
+        .onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: 'contact_requests', callback: (_) => unawaited(loadContactRequests()))
+        .subscribe();
+  }
+
+  /// Switch my account between public and private.
+  Future<void> setPrivateAccount(bool private) async {
+    final data = await sb.from('profiles').update({'account_type': private ? 'private' : 'public'}).eq('id', uid).select().single();
+    profile = Profile(data);
+    profiles[uid] = profile!;
+    notifyListeners();
+  }
+
+  /// Ask to chat with [other]. Public accounts (and everyone before the SQL
+  /// runs) answer `accepted` at once; private ones get a request.
+  Future<ReachResult> requestContact(String other) async {
+    if (!privacyReady) return ReachResult.accepted;
+    try {
+      final r = Privacy.parseReach(await sb.rpc('vayro_request_contact', params: {'p_to': other}));
+      if (r != ReachResult.accepted) unawaited(loadContactRequests());
+      return r;
+    } catch (e) {
+      if (Privacy.serverMissing(e)) return ReachResult.accepted;
+      rethrow;
+    }
+  }
+
+  /// Accept or decline a request. Accepting opens the one-to-one chat and
+  /// returns its id.
+  Future<String?> answerRequest(ContactRequest r, bool accept) async {
+    await sb.rpc('vayro_answer_request', params: {'p_id': r.id, 'p_accept': accept});
+    final i = contactRequests.indexWhere((x) => x.id == r.id);
+    if (i >= 0) contactRequests[i] = ContactRequest({...r.raw, 'status': accept ? 'accepted' : 'declined'});
+    notifyListeners();
+    if (!accept) return null;
+    return startDirectChat(r.from);
+  }
 
   Future<List<Member>> members(String chatId, {bool fresh = false}) async {
     final c = _members[chatId];

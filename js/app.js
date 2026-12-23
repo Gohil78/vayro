@@ -15,6 +15,7 @@ import { P2P } from './p2p.js';
 import { isNative, appHidden, onAppState, setNativeTheme, nativeNotify, onOpenChat, nativeInfo } from './native.js';
 import { StatusStore, statusSection, openStatusSheet, ringAvatar, openStatusOf } from './status.js';
 import { cacheGet, cachePut, cacheWipe, packChat, unpackChat, addCachedMsg } from './offline.js';
+import { Contacts } from './privacy.js';
 import { OfficialView, OFFICIAL_ID, officialName, officialAvatar, officialBanner, verifiedBadge } from './official.js';
 
 const root = document.getElementById('app');
@@ -183,6 +184,7 @@ class App {
       this.subscribe();
       this.status?.reset?.();
       await this.loadChats();
+      if (this.contacts) { this.contacts.reset(); this.contacts.load(); }
       this.status?.load(true);
       this.loadAnnouncements();
       this.sb.rpc('mark_delivered', { p_chat: null });
@@ -210,6 +212,8 @@ class App {
     this.calls = new CallManager(this);
     this.calls.init();
     this.subscribe();
+    this.contacts = new Contacts(this);
+    this.contacts.load();
     this.startPresence();
     this.onOnline = () => this.backOnline();
     this.onOffline = () => this.goOffline();
@@ -240,6 +244,7 @@ class App {
     this.calls?.destroy(); this.calls = null;
     this.p2p?.destroy(); this.p2p = null;
     this.status = null;
+    this.contacts?.reset(); this.contacts = null;
     for (const ch of this.subs) this.sb.removeChannel(ch);
     this.subs = [];
     this.intervals.forEach(clearInterval); this.intervals = [];
@@ -362,7 +367,7 @@ class App {
   nameOf(uid) { if (uid === this.me?.id) return 'You'; const p = this.profiles.get(uid); return p?.display_name || (p?.username ? '@' + p.username : t('Someone')); }
   myName() { return this.profile?.display_name || this.profile?.username || t('Someone'); }
   hueOf(uid) { let x = 0; for (const c of uid || '') x = (x * 33 + c.charCodeAt(0)) >>> 0; return x % 360; }
-  avatarUrl(p) { return p?.avatar_path ? this.sb.storage.from('avatars').getPublicUrl(p.avatar_path).data.publicUrl : null; }
+  avatarUrl(p) { return p?.avatar_path && !this.contacts?.hidden(p) ? this.sb.storage.from('avatars').getPublicUrl(p.avatar_path).data.publicUrl : null; }
   chatName(c) { return c.is_group ? (c.title || t('Group')) : this.nameOf(c.peer_id); }
 
   // ---------------------------------------------------------------- sending
@@ -1199,6 +1204,8 @@ class App {
     const banner = this.showArchived ? null : this.bannerNode();
     const head = [];
     if (banner) head.push(banner);
+    const reqN = this.contacts?.incoming.length || 0;
+    if (!this.showArchived && !q && reqN) head.push(h('button', { class: 'arch-row req-row', type: 'button', onclick: () => this.showRequests() }, icon('userPlus', 20), h('span', { class: 'grow' }, t('Requests')), h('span', { class: 'badge-count' }, String(reqN))));
     if (this.showArchived) head.push(h('button', { class: 'arch-row back', type: 'button', onclick: () => { this.showArchived = false; this.renderChatList(); } }, icon('back', 20), h('b', null, t('Archived'))));
     else if (!q && archived.length && this.filter === 'all') {
       const un = archived.filter((c) => c.unread).length;
@@ -1493,6 +1500,7 @@ class App {
     if (uid === this.me.id) return this.openSettings();
     const { data: fresh } = await this.sb.from('profiles').select('id,username,display_name,about,avatar_path,current_key_id,last_seen').eq('id', uid).maybeSingle();
     if (fresh) this.profiles.set(uid, { ...this.profiles.get(uid), ...fresh });
+    await this.contacts?.loadTypes([uid]);
     const p = this.profiles.get(uid) || { id: uid };
     const c = chatId ? this.chats.get(chatId) : [...this.chats.values()].find((x) => !x.is_group && x.peer_id === uid);
     const name = this.nameOf(uid);
@@ -1509,9 +1517,10 @@ class App {
       h('p', { class: 'small muted' }, online ? t('online') : fmtLastSeen(p.last_seen)),
       h('div', { class: 'prof-acts' },
         c ? act('chat', t('Message'), () => this.openChat(c.id)) : null,
+        !c && !blocked ? (this.contacts?.sentTo(uid) ? act('clock', t('Request sent'), () => {}) : act('chat', t('Message'), () => this.messageOrRequest(uid))) : null,
         !blocked ? act('phone', t('Voice'), () => this.calls?.start(uid, false)) : null,
         !blocked ? act('video', t('Video'), () => this.calls?.start(uid, true)) : null),
-      h('div', { class: 'prof-card' }, h('small', { class: 'muted' }, t('About')), h('div', null, p.about || '—')),
+      h('div', { class: 'prof-card' }, h('small', { class: 'muted' }, t('About')), this.contacts?.hidden(p) ? h('div', { class: 'muted' }, icon('lock', 14), ' ', t('This account is private')) : h('div', null, p.about || '—')),
       c ? h('div', { class: 'prof-card' }, h('small', { class: 'muted' }, t('Media, links and docs')), grid) : null,
       h('div', { class: 'menu-items big' },
         c ? h('button', { type: 'button', onclick: () => { s.close(); if (this.view?.chat.id === c.id) this.view.showEncryption(); else this.openChat(c.id).then(() => this.view?.showEncryption()); } }, icon('shield', 18), h('span', null, t('Encryption & safety number'))) : null,
@@ -1598,18 +1607,83 @@ class App {
       if (v.length < 3) { results.replaceChildren(h('p', { class: 'muted small pad' }, t('Type at least 3 letters of a username, or a full email address.'))); return; }
       const { data, error } = await this.sb.rpc('find_users', { q: v });
       if (error) return results.replaceChildren(h('p', { class: 'muted pad' }, error.message));
-      results.replaceChildren(...(data.length ? data.map((u) => h('button', { class: 'list-item', type: 'button', onclick: async () => {
+      await this.contacts?.loadTypes(data.map((u) => u.id));
+      results.replaceChildren(...(data.length ? data.map((u) => ({ ...u, ...this.profiles.get(u.id) })).map((u) => h('button', { class: 'list-item', type: 'button', onclick: async (e) => {
+        this.profiles.set(u.id, { ...this.profiles.get(u.id), ...u });
+        // Private accounts: ask first ("Request sent"); public ones open at once.
+        let reach = 'accepted';
+        try { reach = this.contacts ? await this.contacts.request(u.id) : 'accepted'; } catch (err) { return toast(err.message || String(err)); }
+        if (reach !== 'accepted') {
+          toast(reach === 'blocked' ? t('You can’t message this person') : t('Request sent'));
+          const tag = e.currentTarget?.querySelector('.req-tag'); if (tag && reach === 'pending') tag.textContent = t('Request sent');
+          return;
+        }
         const { data: cid, error: e2 } = await this.sb.rpc('start_direct_chat', { other: u.id });
         if (e2) return toast(e2.message);
         this.profiles.set(u.id, { ...this.profiles.get(u.id), ...u });
         s.close(); await this.loadChats(); this.openChat(cid);
-      } }, avatar(u.display_name || u.username, this.avatarUrl(u), 42), h('div', { class: 'grow' }, h('b', null, u.display_name || u.username), h('small', { class: 'muted block' }, '@' + u.username + (u.about ? ' · ' + u.about : ''))))) : [h('p', { class: 'muted pad' }, t('Nobody found. Ask them to join and set a username.'))]));
+      } }, avatar(u.display_name || u.username, this.avatarUrl(u), 42), h('div', { class: 'grow' }, h('b', null, u.display_name || u.username), h('small', { class: 'muted block' }, '@' + u.username + (u.about && !this.contacts?.hidden(u) ? ' · ' + u.about : ''))), h('small', { class: 'muted req-tag' }, this.contacts?.sentTo(u.id) ? t('Request sent') : this.contacts?.hidden(u) ? icon('lock', 16) : ''))) : [h('p', { class: 'muted pad' }, t('Nobody found. Ask them to join and set a username.'))]));
     }, 300);
     q.addEventListener('input', run);
     const s = sheet(h('div', { class: 'dialog' }, h('h3', null, t('New chat')), q,
       h('button', { class: 'list-item accent', type: 'button', onclick: () => { s.close(); this.newGroup(); } }, h('div', { class: 'avatar group-av' }, icon('users', 22)), h('div', { class: 'grow' }, h('b', null, t('New group')), h('small', { class: 'muted block' }, t('With people you already chat with')))),
       results));
     run();
+  }
+
+  async messageOrRequest(uid) {
+    let reach = 'accepted';
+    try { reach = this.contacts ? await this.contacts.request(uid) : 'accepted'; } catch (err) { return toast(err.message || String(err)); }
+    if (reach === 'blocked') return toast(t('You can’t message this person'));
+    if (reach === 'pending') return toast(t('Request sent'));
+    const { data: cid, error } = await this.sb.rpc('start_direct_chat', { other: uid });
+    if (error) return toast(error.message);
+    await this.loadChats(); this.openChat(cid);
+  }
+
+  pickAccountPrivacy(anchor, close) {
+    const cur = this.profile?.account_type === 'private';
+    const set = async (on) => {
+      if (on === cur) return;
+      try { await this.contacts.setPrivate(on); toast(on ? t('Your account is now private') : t('Your account is now public')); close?.(); this.renderTabBody(); }
+      catch (err) { toast(err.message || String(err)); }
+    };
+    popMenu([
+      [!cur ? 'check' : 'globe', t('Public'), () => set(false)],
+      [cur ? 'check' : 'lock', t('Private'), () => set(true)],
+    ], { anchor, header: h('p', { class: 'muted small pad' }, cur ? t('Private: new people send a request first. Your photo, About and status stay hidden until you accept.') : t('Public: anyone who finds your username can message you.')) });
+  }
+
+  showRequests() {
+    const body = h('div', { class: 'list' });
+    const draw = () => {
+      const inc = this.contacts?.incoming || [], out = this.contacts?.sent || [];
+      body.replaceChildren(
+        !inc.length && !out.length ? h('p', { class: 'muted pad center' }, t('No requests. When someone asks to message your private account, it shows here.')) : null,
+        inc.length ? h('h4', { class: 'set-h' }, t('Wants to message you')) : null,
+        ...inc.map((r) => {
+          const p = this.profiles.get(r.from_user) || { id: r.from_user };
+          const busy = h('span');
+          const answer = async (ok) => {
+            busy.replaceChildren(h('span', { class: 'spinner tiny' }));
+            try {
+              const cid = await this.contacts.answer(r, ok);
+              toast(ok ? t('Request accepted') : t('Request declined'));
+              if (cid) { s.close(); await this.loadChats(); this.openChat(cid); } else draw();
+            } catch (err) { toast(err.message || String(err)); draw(); }
+          };
+          return h('div', { class: 'list-item req-item' }, avatar(this.nameOf(r.from_user), this.avatarUrl(p), 44),
+            h('div', { class: 'grow' }, h('b', null, this.nameOf(r.from_user)), p.username ? h('small', { class: 'muted block' }, '@' + p.username) : null),
+            busy,
+            h('button', { class: 'btn ghost danger', type: 'button', onclick: () => answer(false) }, t('Decline')),
+            h('button', { class: 'btn primary', type: 'button', onclick: () => answer(true) }, t('Accept')));
+        }),
+        out.length ? h('h4', { class: 'set-h' }, t('Sent')) : null,
+        ...out.map((r) => h('div', { class: 'list-item' }, avatar(this.nameOf(r.to_user), this.avatarUrl(this.profiles.get(r.to_user)), 44),
+          h('div', { class: 'grow' }, h('b', null, this.nameOf(r.to_user))), h('small', { class: 'muted' }, t('Request sent')))));
+    };
+    draw();
+    const s = sheet(h('div', { class: 'dialog' }, h('h3', null, t('Requests')), body));
   }
 
   newGroup() {
@@ -1736,6 +1810,8 @@ class App {
         h('div', null, h('h3', null, p.display_name || p.username), h('p', { class: 'muted' }, '@' + p.username), h('p', { class: 'small' }, p.about || ''))),
       item('user', t('Edit profile'), () => { close(); this.renderProfileEdit(); }),
       this.me.email ? item('key', t('Change password'), () => this.changePassword()) : null,
+      item(this.contacts?.ready && p.account_type === 'private' ? 'lock' : 'globe', t('Account privacy'), (e) => { if (this.contacts?.ready) this.pickAccountPrivacy(e.currentTarget, close); else toast(t('Available after the next server update.')); },
+        h('small', null, this.contacts?.ready ? (p.account_type === 'private' ? t('Private') : t('Public')) : t('Public'))),
       item('star', t('Starred messages'), () => { close(); this.showStarred(); }),
       item('users', t('New group'), () => { close(); this.newGroup(); }),
       item('archive', t('Archived chats'), () => { close(); this.showTab('chats'); this.showArchived = true; this.renderChatList(); }),

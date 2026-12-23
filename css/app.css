@@ -787,3 +787,8 @@ button.st-row:hover, .st-mine-main:hover { background: var(--glass-2); }
 .st-caption { padding: 10px; border-radius: 12px; background: rgba(0, 0, 0, .54); text-align: center; font-size: 16px; max-width: 640px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .st-seen { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 999px; color: #fff; font-weight: 600; }
 .spinner.light { border-color: rgba(255, 255, 255, .3); border-top-color: #fff; }
+
+/* 1.0.11 private accounts: Requests row / sheet */
+.req-item { gap: 8px; }
+.req-item .btn { padding: 6px 12px; min-height: 32px; font-size: 14px; }
+.req-tag { margin-left: auto; white-space: nowrap; display: inline-flex; align-items: center; }

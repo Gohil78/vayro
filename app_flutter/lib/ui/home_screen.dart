@@ -16,6 +16,7 @@ import '../util/format.dart';
 import 'chat_actions.dart';
 import 'hidden_chats.dart';
 import 'new_chat_screen.dart';
+import 'requests_screen.dart';
 import 'theme.dart';
 import 'widgets/common.dart';
 import 'widgets/glass_nav.dart';
@@ -276,6 +277,23 @@ class _ChatsTabState extends State<_ChatsTab> {
               ]),
             ),
           ),
+          if (!archived && _q.isEmpty && app.incomingRequests.isNotEmpty)
+            SliverToBoxAdapter(
+              child: ListTile(
+                key: const ValueKey('requests-row'),
+                leading: const SizedBox(width: 48, child: Icon(Icons.person_add_alt_1_outlined)),
+                title: Text(t('Requests')),
+                trailing: Container(
+                  constraints: const BoxConstraints(minWidth: 22),
+                  height: 22,
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(color: vc.badge, borderRadius: BorderRadius.circular(11)),
+                  child: Text('${app.incomingRequests.length}', style: TextStyle(color: vc.badgeInk, fontSize: 12, fontWeight: FontWeight.w700)),
+                ),
+                onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const RequestsScreen())),
+              ),
+            ),
           if (!archived && _q.isEmpty && _filter == _Filter.all && app.archivedCount > 0)
             SliverToBoxAdapter(
               child: ListTile(
