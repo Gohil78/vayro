@@ -29,6 +29,7 @@ import 'models.dart';
 import 'offline_cache.dart';
 import 'outbox.dart';
 import 'privacy.dart';
+import 'favourites.dart';
 import 'p2p.dart';
 import 'secure_store.dart';
 import 'status_store.dart';
@@ -118,6 +119,9 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Contact requests I sent or received (private accounts, 1.0.11).
   final List<ContactRequest> contactRequests = [];
+
+  /// Favourite chats (the Favourites chip), kept on this device.
+  final Set<String> favourites = {};
   bool chatsLoaded = false;
   bool resumed = true;
 
@@ -425,6 +429,9 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
       status.addListener(notifyListeners); // status rings in the chat list
     }
     await _loadCached();
+    favourites
+      ..clear()
+      ..addAll(Favourites.decode(await SecureStore.read(Favourites.key(uid))));
     if (offlineKey == null) {
       await _loadPrefs();
       unawaited(loadContactRequests());
@@ -650,6 +657,7 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
     prefs.clear();
     blocked.clear();
     contactRequests.clear();
+    favourites.clear();
     hiddenLock = null;
     hiddenUnlocked = false;
     announcements = [];
@@ -1057,6 +1065,16 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
   String chatName(ChatSummary c) => c.isGroup ? (c.title?.isNotEmpty == true ? c.title! : t('Group')) : nameOf(c.peerId);
 
   String? avatarUrl(Profile? p) => p?.avatarPath == null || detailsHidden(p) ? null : sb.storage.from('avatars').getPublicUrl(p!.avatarPath!);
+
+  bool isFavourite(String chatId) => favourites.contains(chatId);
+
+  /// Add / remove a chat from Favourites; returns true when it was added.
+  Future<bool> toggleFavourite(String chatId) async {
+    final added = Favourites.toggle(favourites, chatId);
+    notifyListeners();
+    await SecureStore.write(Favourites.key(uid), Favourites.encode(favourites));
+    return added;
+  }
 
   // ------------------------------------------------------------ private accounts (1.0.11)
   /// True once the server has profiles.account_type (the 2026-12-23 SQL ran).

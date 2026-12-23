@@ -1,6 +1,11 @@
 // Translations (Gujarati, Hindi). Keys are the English strings used with t().
 // To add a string: wrap it in t('…') in the code, then add it here (missing ones fall back to English).
 export const GU = {
+ "Add to Favourites": "મનપસંદમાં ઉમેરો",
+ "Remove from Favourites": "મનપસંદમાંથી દૂર કરો",
+ "Added to Favourites": "મનપસંદમાં ઉમેર્યું",
+ "Removed from Favourites": "મનપસંદમાંથી દૂર કર્યું",
+ "Favourites": "મનપસંદ",
  "Request sent": "વિનંતી મોકલી",
  "You can’t message this person": "તમે આ વ્યક્તિને મેસેજ કરી શકતા નથી",
  "This account is private": "આ એકાઉન્ટ ખાનગી છે",
@@ -518,6 +523,11 @@ export const GU = {
  "Unlock hidden chats": "છુપાયેલી ચેટ ખોલો"
 };
 export const HI = {
+ "Add to Favourites": "पसंदीदा में जोड़ें",
+ "Remove from Favourites": "पसंदीदा से हटाएँ",
+ "Added to Favourites": "पसंदीदा में जोड़ा",
+ "Removed from Favourites": "पसंदीदा से हटाया",
+ "Favourites": "पसंदीदा",
  "Request sent": "अनुरोध भेजा",
  "You can’t message this person": "आप इस व्यक्ति को मैसेज नहीं कर सकते",
  "This account is private": "यह अकाउंट प्राइवेट है",

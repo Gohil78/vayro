@@ -464,7 +464,9 @@ class _ChatScreenState extends State<ChatScreen> {
         final hasDraft = c.draft != null && c.draft!.trim().isNotEmpty;
         final extra = (hasDraft ? 1 : 0);
         return Scaffold(
+          backgroundColor: context.vc.chatBg,
           appBar: AppBar(
+            backgroundColor: Theme.of(context).brightness == Brightness.dark ? const Color(0xFF1F2C34) : Colors.white,
             titleSpacing: 0,
             title: InkWell(
               onTap: () => openProfile(context, c.chat, fromChat: true),
@@ -734,8 +736,9 @@ class _ChatScreenState extends State<ChatScreen> {
     final has = _input.text.trim().isNotEmpty;
     final editing = c.editing != null;
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final fieldBg = dark ? const Color(0xE61C1C1E) : const Color(0xF2FFFFFF);
-    final iconC = dark ? Colors.white : const Color(0xFF1C1C1E);
+    // WhatsApp composer colours (1.0.12): grey-blue field in dark, white in light.
+    final fieldBg = dark ? context.vc.field : Colors.white;
+    final iconC = context.vc.muted;
     Widget round(IconData ic, String tip, VoidCallback onTap, {Color? bg, Color? fg, double size = 40}) => Semantics(
           button: true,
           label: tip,
@@ -803,12 +806,12 @@ class _ChatScreenState extends State<ChatScreen> {
           const SizedBox(width: 2),
         ],
         if (has || editing)
-          round(editing ? Icons.check_rounded : Icons.send_rounded, t('Send'), _send, bg: const Color(0xFF25D366), fg: Colors.white, size: 44)
+          round(editing ? Icons.check_rounded : Icons.send_rounded, t('Send'), _send, bg: context.vc.accent, fg: context.vc.accentInk, size: 44)
         else
           round(Icons.mic_none_rounded, t('Record voice note'), () {
             _focus.unfocus();
             setState(() => _recording = true);
-          }, bg: const Color(0xFF25D366), fg: Colors.white, size: 44),
+          }, bg: context.vc.accent, fg: context.vc.accentInk, size: 44),
       ]),
     );
   }

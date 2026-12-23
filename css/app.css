@@ -1,5 +1,5 @@
 /* =====================================================================
-   Vayro — pure black / off-white theme. Mobile-first, two-pane on desktop.
+   Vayro — WhatsApp colours (dark + light, 1.0.12). Mobile-first, two-pane on desktop.
    ===================================================================== */
 :root {
   --font: ui-rounded, "SF Pro Rounded", "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, Roboto, "Noto Sans", "Noto Sans Gujarati", sans-serif;
@@ -10,57 +10,67 @@
   --safe-t: env(safe-area-inset-top, 0px);
 }
 [data-theme="dark"] {
-  --bg: #000000;
-  --bg-2: #0e0e0e;
-  --text: #f5f3ee;
-  --muted: #8d8b87;
-  --glass: rgba(18, 18, 18, .78);
-  --glass-2: rgba(255, 255, 255, .06);
-  --glass-3: rgba(255, 255, 255, .11);
-  --stroke: rgba(255, 255, 255, .09);
-  --accent: #f5f3ee;
-  --accent-2: #30d158;
-  --accent-ink: #000000;
-  --primary: #f5f3ee;
-  --primary-ink: #000000;
-  --me: #2a2a2c;
-  --me-text: #f5f3ee;
-  --them: #151515;
-  --them-text: #f5f3ee;
+  --bg: #0b141a;
+  --bg-2: #111b21;
+  --text: #e9edef;
+  --muted: #8696a0;
+  --glass: rgba(17, 27, 33, .88);
+  --glass-2: #202c33;
+  --glass-3: rgba(255, 255, 255, .12);
+  --stroke: rgba(255, 255, 255, .12);
+  --accent: #21c063;
+  --accent-2: #21c063;
+  --accent-ink: #111b21;
+  --primary: #21c063;
+  --primary-ink: #111b21;
+  --me: #005c4b;
+  --me-text: #e9edef;
+  --them: #202c33;
+  --them-text: #e9edef;
   --read: #53bdeb;
-  --danger: #ff453a;
-  --badge: #f5f3ee;
-  --badge-ink: #000000;
+  --danger: #f15c6d;
+  --badge: #21c063;
+  --badge-ink: #111b21;
   --shadow: 0 18px 50px -18px rgba(0, 0, 0, .9);
   --name-l: 72%;
   --scrim: rgba(0, 0, 0, .6);
+  --chat-bg: #0b141a;
+  --chip-on: #103529;
+  --chip-on-text: #d9fdd3;
+  --field: #202c33;
+  --head: #1f2c34;
 }
 [data-theme="light"] {
   --av-l: 42%;
-  --bg: #faf8f3;
-  --bg-2: #f1eee7;
-  --text: #111111;
-  --muted: #6b6862;
-  --glass: rgba(250, 248, 243, .8);
-  --glass-2: rgba(0, 0, 0, .045);
-  --glass-3: rgba(0, 0, 0, .08);
-  --stroke: rgba(0, 0, 0, .08);
-  --accent: #111111;
-  --accent-2: #1f9d4c;
-  --accent-ink: #faf8f3;
-  --primary: #111111;
-  --primary-ink: #faf8f3;
-  --me: #1c1c1e;
-  --me-text: #faf8f3;
+  --bg: #ffffff;
+  --bg-2: #f0f2f5;
+  --text: #111b21;
+  --muted: #667781;
+  --glass: rgba(255, 255, 255, .9);
+  --glass-2: #f0f2f5;
+  --glass-3: rgba(11, 20, 26, .1);
+  --stroke: rgba(11, 20, 26, .1);
+  --accent: #1daa61;
+  --accent-2: #1daa61;
+  --accent-ink: #ffffff;
+  --primary: #1daa61;
+  --primary-ink: #ffffff;
+  --me: #d9fdd3;
+  --me-text: #111b21;
   --them: #ffffff;
-  --them-text: #111111;
+  --them-text: #111b21;
   --read: #53bdeb;
-  --danger: #d92d20;
-  --badge: #111111;
-  --badge-ink: #faf8f3;
+  --danger: #ea0038;
+  --badge: #25d366;
+  --badge-ink: #ffffff;
   --shadow: 0 18px 40px -22px rgba(0, 0, 0, .35);
   --name-l: 36%;
   --scrim: rgba(0, 0, 0, .32);
+  --chat-bg: #efeae2;
+  --chip-on: #d9fdd3;
+  --chip-on-text: #15603e;
+  --field: #f0f2f5;
+  --head: #ffffff;
 }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -360,7 +370,7 @@ code { background: var(--glass-3); padding: 1px 6px; border-radius: 6px; }
 [data-theme="light"] .composer-pill { background: rgba(255, 255, 255, .95); }
 .composer-input { flex: 1; resize: none; border: 0; background: none; outline: none; padding: 9px 10px; max-height: 140px; line-height: 1.35; font-size: 16px; }
 .composer-pill .c-emoji { width: 38px; height: 38px; color: var(--muted); }
-.c-round { width: 40px; height: 40px; border-radius: 50%; flex: none; display: grid; place-items: center; background: rgba(28, 28, 30, .9); border: 1px solid var(--stroke); color: var(--text); }
+.c-round { width: 40px; height: 40px; border-radius: 50%; flex: none; display: grid; place-items: center; background: var(--field); border: 1px solid var(--stroke); color: var(--text); }
 [data-theme="light"] .c-round { background: rgba(255, 255, 255, .95); }
 .c-cam { width: 40px; height: 40px; flex: none; color: var(--text); }
 .c-round[hidden], .c-cam[hidden] { display: none; }
@@ -616,7 +626,7 @@ textarea.field { resize: vertical; min-height: 90px; font: inherit; color: inher
   .m-round:active, .m-pill button:active, .m-plus:active { transform: scale(.9); }
   .m-title { margin: 10px 0 6px 2px; font-size: 34px; line-height: 1.1; font-weight: 800; letter-spacing: -.025em; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
   .search-wrap { margin: 6px 16px 10px; border: 0; background: var(--glass-2); }
-  [data-theme="dark"] .search-wrap { background: #1c1c1e; }
+  [data-theme="dark"] .search-wrap { background: var(--field); }
   .search { padding: 12px 0; font-size: 16px; }
   .chat-list { padding-bottom: calc(110px + var(--safe-b)); }
   .chat-item { border-radius: 0; padding: 10px 16px; gap: 14px; }
@@ -792,3 +802,14 @@ button.st-row:hover, .st-mine-main:hover { background: var(--glass-2); }
 .req-item { gap: 8px; }
 .req-item .btn { padding: 6px 12px; min-height: 32px; font-size: 14px; }
 .req-tag { margin-left: auto; white-space: nowrap; display: inline-flex; align-items: center; }
+
+/* 1.0.12 WhatsApp look */
+.chip-btn { background: var(--glass-2); border-color: transparent; font-weight: 500; font-size: 14px; }
+.chip-btn.on { background: var(--chip-on); color: var(--chip-on-text); }
+.search-wrap { background: var(--field); border-color: transparent; }
+.msg-scroll { background: var(--chat-bg); }
+.chat-head { background: var(--head); }
+.composer-pill { background: var(--field); }
+[data-theme="light"] .composer-pill { background: #ffffff; }
+.fab { border-radius: 16px; width: 56px; height: 56px; background: var(--accent); color: var(--accent-ink); }
+.ci-time.unread { color: var(--badge); }

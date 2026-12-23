@@ -94,7 +94,7 @@ class _GlassNavBarState extends State<GlassNavBar> with SingleTickerProviderStat
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final vc = context.vc;
-    final ink = Theme.of(context).colorScheme.onSurface;
+    final ink = dark ? vc.chipOnText : vc.accent; // WhatsApp: active tab in green
     final bottom = MediaQuery.paddingOf(context).bottom;
     final n = widget.tabs.length;
     _edges();

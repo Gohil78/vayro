@@ -397,7 +397,7 @@ class _MediaStatusScreenState extends State<MediaStatusScreen> {
                       hintText: t('Add a caption…'),
                       hintStyle: const TextStyle(color: Colors.white60),
                       filled: true,
-                      fillColor: const Color(0xFF1C1C1E),
+                      fillColor: const Color(0xFF202C33),
                       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none),
                     ),
