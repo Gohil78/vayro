@@ -75,16 +75,18 @@ class _AdminScreenState extends State<AdminPanel> {
 
   @override
   void dispose() {
-    for (final c in [_title, _body, _search, _ygName, _ygUrl, _ygLogo]) {
-      _later(c);
+    for (final c in [_title, _body, _search, _ygName, _ygUrl, _ygLogo, ..._dialogCtrls]) {
+      c.dispose();
     }
     super.dispose();
   }
 
   Future<void> _reload() => Future.wait([_loadStats(), _loadUsers(), _loadAudit(), _loadBcs(), _loadYg()]);
 
-  /// Dispose a dialog's controller once the dialog has animated away.
-  static void _later(TextEditingController c) => Future<void>.delayed(const Duration(milliseconds: 600), c.dispose);
+  /// Dialog controllers are kept until the panel closes (a dialog may still be
+  /// animating away when it returns), then disposed synchronously in [dispose].
+  final List<TextEditingController> _dialogCtrls = [];
+  void _later(TextEditingController c) => _dialogCtrls.add(c);
 
   String _err(Object e) => e is PostgrestException ? e.message : '$e';
 

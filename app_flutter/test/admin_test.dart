@@ -6,7 +6,7 @@ import 'package:vayro/ui/admin_screen.dart';
 import 'package:vayro/ui/theme.dart';
 
 class _FakeApi extends AdminApi {
-  _FakeApi() : super(SupabaseClient('https://x.supabase.co', 'k'));
+  _FakeApi() : super(SupabaseClient('https://x.supabase.co', 'k', authOptions: const AuthClientOptions(autoRefreshToken: false)));
   final calls = <String>[];
   @override
   Future<AdminStats> stats(String tz) async => AdminStats({
