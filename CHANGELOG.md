@@ -6,6 +6,15 @@ current app version (from `app_flutter/pubspec.yaml`) into the GitHub release `l
 and the app shows it under "What's new" when it offers the update.
 Keep the heading format `## X.Y.Z` (the date after it is optional).
 
+## 1.0.8 — 2026-12-23
+
+- Offline mode: Vayro opens without internet and shows your chats, messages, profile photos, Updates and statuses from last time. A quiet "Waiting for network…" line shows instead of an error, and messages you write go out by themselves when the network is back.
+- Status rings: a contact's photo has a green ring while they have a status you haven't seen (grey once seen), in the chat list and the chat header; tap the photo to open it.
+- Blue verified seal on the website, and a smoother tab bar.
+- Website: same offline mode (chats, messages, statuses and profile photos cached on this browser, encrypted).
+
+ગુજરાતી: હવે ઇન્ટરનેટ વગર પણ Vayro ખૂલે છે અને છેલ્લા ચૅટ, મેસેજ અને સ્ટેટસ બતાવે છે; નેટવર્ક પાછું આવે ત્યારે મેસેજ જાતે જાય છે; સ્ટેટસ હોય ત્યારે ફોટા પર લીલી રિંગ.
+
 ## 1.0.7 — 2026-12-22
 
 - Big files (over 50 MB) can now be sent and received in the app too, directly phone-to-phone (works with the website), with progress, pause, resume and cancel.

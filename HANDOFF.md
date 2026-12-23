@@ -41,3 +41,8 @@ See the "Progress log" below (newest last). Anything not marked done there is st
   - **Owner must still run** `supabase/migrations/2026-12-22-groups-status.sql` (also in `supabase/vayro-setup.sql`) in the Supabase SQL editor. Until then: no Status (both clients show the note), no group admin actions or Exit group (read-only member list).
   - Next: run the SQL; real-phone tests (status app ⇄ web, group add/remove/admin/exit, big files between two phones, calls); then the PARITY.md "Still different" list.
   - Done: CI green on push (run 51033587320) and PR (51033793302); PR #6 merged (merge commit b1f35d7); main run 51034948363 published release `latest` = "Vayro Android 1.0.7" with `vayro.apk` (https://github.com/Gohil78/vayro/releases/download/latest/vayro.apk); Pages deploy succeeded and serves sw.js `hush-v3.3.0` and js/status.js.
+
+- 2026-12-23 (branch `feature/offline-status-ring`, version 1.0.8):
+  - App (c3de9d9): offline mode (`offline_cache.dart`, `outbox.dart`, `avatar_cache.dart`), status rings, "Waiting for network…" line.
+  - Web: `js/offline.js` (`addCachedMsg`, encrypted IndexedDB cache), `status.js` loadCached/save/reset, chatview falls back to cached messages offline, outbox uses `app.netState`, sw.js `hush-v3.4.0` (+ offline.js, `hush-avatars` cache for public avatars, wiped on sign out), CSS `.net-line`, `.spinner.tiny`, subtle `.offline-bar`.
+  - Tests: flutter analyze clean, flutter test 102 passed; headless harness `/workspace/work/pw/offline.mjs` (offline reload shows cached list + messages, header line, back online after probe) all pass.
