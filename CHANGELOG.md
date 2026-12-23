@@ -6,6 +6,16 @@ current app version (from `app_flutter/pubspec.yaml`) into the GitHub release `l
 and the app shows it under "What's new" when it offers the update.
 Keep the heading format `## X.Y.Z` (the date after it is optional).
 
+## 1.0.11 — 2026-12-23
+
+- Private account: You → Account → Account privacy → Private. New people then send a request first; your photo, About and status stay hidden until you accept.
+- Messaging a private account shows "Request sent". Requests you get show at the top of Chats with Accept and Decline.
+- People you already chat with are not affected.
+- Works after the next server update; until then everyone stays public, as before.
+- Website: the same Account privacy setting, Requests and "Request sent".
+
+ગુજરાતી: હવે એકાઉન્ટ ખાનગી કરી શકો છો — નવા લોકો પહેલા વિનંતી મોકલશે, તમે સ્વીકારો પછી જ ફોટો, About અને સ્ટેટસ દેખાશે.
+
 ## 1.0.10 — 2026-12-23
 
 - Sign in with an email code: tap "Email code", type the code from your email, done — no password needed (same as the website).

@@ -1,6 +1,6 @@
 // Vayro service worker: offline app shell + CDN module cache.
 // Bump VERSION when you change files so phones pick up the update.
-const VERSION = 'hush-v3.6.0'; // 1.0.10: status video + background upload, swipe in status viewer
+const VERSION = 'hush-v3.7.0'; // 1.0.11: private accounts + contact requests (privacy.js)
 const SHELL = [
   './', './index.html', './privacy.html', './manifest.webmanifest', './config.js',
   './css/app.css',
