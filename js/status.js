@@ -17,6 +17,7 @@ import { h, icon, iconBtn, toast, haptic, sheet, confirmDialog, fmtListTime, fmt
 import * as E2E from './crypto.js';
 import * as S from './store.js';
 import { uploadEncrypted, compressImage, videoInfo, kindOf } from './media.js';
+import { cacheGet, cachePut, strip } from './offline.js';
 
 /** Background colours for text statuses (same list as the app). */
 export const STATUS_COLORS = ['#128C7E', '#25D366', '#34B7F1', '#7E57C2', '#EC407A', '#FF7043', '#5C6BC0', '#26A69A', '#8D6E63', '#455A64'];
@@ -70,6 +71,40 @@ export class StatusStore {
   }
   unseenPeople() { return this.groups().filter((g) => !g.allSeen).length; }
 
+  /** Statuses saved last time (expired ones dropped): shown at once, and offline. */
+  async loadCached() {
+    const app = this.app;
+    if (!app.me || this.loaded) return;
+    const j = await cacheGet(app.me.id, 'statuses');
+    if (!j || this.loaded) return;
+    const now = Date.now();
+    const live = (r) => r?.id && (!r.expires_at || new Date(r.expires_at).getTime() > now);
+    const unpack = (x) => { if (!live(x?.r)) return null; const it = new StatusItem(x.r); it.payload = x.p ?? null; it.err = x.e ?? null; it.seen = !!x.s; it.views = new Map(Object.entries(x.v || {})); return it; };
+    this.mine = (j.mine || []).map(unpack).filter(Boolean);
+    const o = new Map();
+    for (const [uid, l] of Object.entries(j.others || {})) { const items = l.map(unpack).filter(Boolean); if (items.length) o.set(uid, items); }
+    this.others = o;
+    if (j.available === false) this.available = false;
+    this.changed();
+  }
+
+  save() {
+    const app = this.app;
+    if (!app.me) return;
+    const pack = (s) => ({ r: strip(s.row), p: s.payload, e: s.err, s: s.seen, v: Object.fromEntries(s.views) });
+    cachePut(app.me.id, 'statuses', {
+      available: this.available,
+      mine: this.mine.map(pack),
+      others: Object.fromEntries([...this.others.entries()].map(([uid, l]) => [uid, l.map(pack)])),
+    });
+  }
+
+  /** Back online: rejoin realtime and allow a fresh load. */
+  reset() {
+    if (this.ch) { try { this.app.sb.removeChannel(this.ch); } catch {} this.app.subs = this.app.subs.filter((c) => c !== this.ch); }
+    this.ch = null; this.loading = false; this.loadedAt = 0;
+  }
+
   async load(force = false) {
     const app = this.app;
     if (!app.me || !app.priv || this.loading) return;
@@ -103,8 +138,9 @@ export class StatusStore {
       this.loaded = true; this.loadedAt = Date.now();
       this.subscribe();
       this.cleanupMine();
+      this.save();
     } catch (e) {
-      if (isMissing(e)) { this.available = false; this.loaded = true; } else console.warn('status load', e);
+      if (isMissing(e)) { this.available = false; this.loaded = true; this.save(); } else { console.warn('status load', e); app.noteError?.(e); }
     } finally {
       this.loading = false;
       this.loadedAt = Date.now();   // also after a failure, so a redraw never re-fires the load in a loop
@@ -251,6 +287,30 @@ function ring(seen, child, size = 52) {
   wrap.innerHTML = `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" aria-hidden="true">${paths}</svg>`;
   wrap.append(child);
   return wrap;
+}
+
+/** Active (not expired) statuses of one contact I can see, or null. */
+export function activeStatus(app, uid) {
+  const now = Date.now();
+  const items = (app.status?.others.get(uid) || []).filter((s) => !s.row.expires_at || new Date(s.row.expires_at).getTime() > now);
+  return items.length ? { items, start: Math.max(0, items.findIndex((s) => !s.seen)) } : null;
+}
+
+/** A contact's photo with the WhatsApp status ring (green = not seen, grey =
+ *  seen) while they have a status; the photo shrinks inside the ring so the
+ *  whole thing stays `size` wide. Same as RingAvatar in the app. */
+export function ringAvatar(app, uid, name, size = 50) {
+  const g = activeStatus(app, uid);
+  const av = avatar(name, app.avatarUrl(app.profiles.get(uid)), g ? size - 8 : size);
+  return g ? ring(g.items.map((s) => s.seen), av, size) : av;
+}
+
+/** Tap on a contact's photo: open their status and return true, else false. */
+export function openStatusOf(app, uid) {
+  const g = activeStatus(app, uid);
+  if (!g) return false;
+  openViewer(app, g.items, g.start);
+  return true;
 }
 
 /** The "Status" part of the Updates tab (also used in the desktop Status sheet). */

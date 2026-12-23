@@ -7,6 +7,8 @@ import { h, icon, iconBtn, toast, haptic, sheet, confirmDialog, fmtTime, fmtDay,
 import { draftKey, sealText, openText } from './crypto.js';
 import { emojiPicker, QUICK, pushRecent } from './emoji.js';
 import { flagsForChat, flagSet, outboxAll } from './store.js';
+import { ringAvatar, openStatusOf } from './status.js';
+import { saveMsgs, loadMsgs } from './offline.js';
 import { fetchMedia, compressImage, videoInfo, audioDuration, kindOf, startRecording, recorderSupported, MAX_BYTES } from './media.js';
 
 const MAX_DOM = 300;      // keep at most this many messages in the DOM
@@ -38,7 +40,7 @@ export class ChatView {
     const head = h('header', { class: 'chat-head glass' },
       iconBtn('back', t('Back'), () => this.app.closeChat(), 'only-mobile'),
       h('button', { class: 'chat-head-id', type: 'button', onclick: () => this.openInfo() },
-        c.is_group ? avatar(c.title, null, 40) : avatar(this.app.chatName(c), this.app.avatarUrl(peer), 40),
+        this.headAv = this.headAvatar(),
         h('div', { class: 'chat-head-text' }, this.title, this.status)),
       h('div', { class: 'grow' }),
       c.is_group ? null : iconBtn('video', t('Video call'), () => this.app.calls.start(c.peer_id, true)),
@@ -86,6 +88,17 @@ export class ChatView {
     this.joinRealtime(peer);
     this.checkKeyChange();
     this.refreshBlocked();
+  }
+
+  /** Header photo: with the status ring when they have one (1:1 chats). */
+  headAvatar() {
+    const c = this.chat;
+    if (c.is_group) return avatar(c.title, null, 40);
+    return h('span', { class: 'head-av', onclick: (e) => { if (openStatusOf(this.app, c.peer_id)) e.stopPropagation(); } }, ringAvatar(this.app, c.peer_id, this.app.chatName(c), 40));
+  }
+  refreshHeadAvatar() {
+    if (!this.headAv?.isConnected) return;
+    const n = this.headAvatar(); this.headAv.replaceWith(n); this.headAv = n;
   }
 
   openInfo() { if (this.chat.is_group) this.showMembers(); else this.app.openProfile(this.chat.peer_id, this.chat.id); }
@@ -201,6 +214,8 @@ export class ChatView {
 
   renderStatus() {
     if (!this.status) return;
+    const net = this.app.netText?.() || '';
+    if (net) { this.status.classList.remove('online', 'typing'); this.status.textContent = net; return; }
     const typers = [...this.typing.keys()];
     this.status.classList.toggle('typing', typers.length > 0);
     if (typers.length) {
@@ -255,11 +270,24 @@ export class ChatView {
   async loadInitial() {
     this.loading = true;
     try {
-      const rows = await this.fetchPage(null);
+      let ms = null;
+      if (this.app.netState !== 'offline') {
+        try {
+          const rows = await this.fetchPage(null);
+          if (!this.alive) return;
+          this.hasMore = rows.length >= CONFIG.PAGE_SIZE;
+          ms = await this.hydrate(rows);
+        } catch (e) { console.warn('load messages', e); this.app.noteError?.(e); }
+      }
       if (!this.alive) return;
-      this.hasMore = rows.length >= CONFIG.PAGE_SIZE;
-      const ms = await this.hydrate(rows);
-      if (!this.alive) return;
+      const fromCache = !ms;
+      if (fromCache) {
+        // Offline or the server failed: show what this browser saved last time.
+        ms = await loadMsgs(this.app.me.id, this.chat.id);
+        if (!this.alive) return;
+        this.hasMore = false;
+        if (!ms.length && this.app.netState !== 'offline') throw new Error('load failed');
+      }
       // queued (offline) messages for this chat
       for (const item of (await outboxAll()).filter((i) => i.chatId === this.chat.id)) {
         if (ms.some((m) => m.row.id === item.id)) continue;
@@ -270,10 +298,11 @@ export class ChatView {
       const unread = this.chat.unread || 0;
       this.appendMany(ms, unread);
       this.scrollBottom(false);
-      this.app.markRead(this.chat.id);
+      if (!fromCache) { this.app.markRead(this.chat.id); this.saveSoon(); }
+      else if (!ms.length) this.listEl.append(h('div', { class: 'sys' }, t('You are offline — showing nothing cached yet.')));
     } catch (e) {
       console.warn(e);
-      if (this.alive) this.listEl.append(h('div', { class: 'sys' }, navigator.onLine ? t('Could not load messages.') : t('You are offline — showing nothing cached yet.')));
+      if (this.alive) this.listEl.append(h('div', { class: 'sys' }, this.app.netState === 'offline' ? t('You are offline — showing nothing cached yet.') : t('Could not load messages.')));
     } finally {
       this.loading = false;
       if (this.sentinel) this.sentinel.hidden = !this.hasMore;
@@ -320,6 +349,12 @@ export class ChatView {
     this.hasMore = true; this.sentinel.hidden = false;
   }
 
+  /** Keep this chat's newest messages in the offline cache (debounced). */
+  saveSoon = debounce(() => {
+    if (!this.alive || !this.app.me) return;
+    saveMsgs(this.app.me.id, this.chat.id, this.list.map((id) => this.msgs.get(id)).filter(Boolean));
+  }, 1500);
+
   appendMany(ms, unreadCount = 0) {
     const frag = document.createDocumentFragment();
     let prev = this.msgs.get(this.list[this.list.length - 1]) || null;
@@ -337,6 +372,7 @@ export class ChatView {
       prev = m;
     }
     this.listEl.append(frag);
+    if (!this.loading) this.saveSoon();
   }
 
   daySep(ts) { const d = fmtDay(ts); return h('div', { class: 'day-sep', dataset: { day: d } }, h('span', null, d)); }
@@ -391,6 +427,7 @@ export class ChatView {
     m.el.querySelectorAll('[data-mid]').forEach((x) => this.mediaIO.unobserve(x));
     const n = this.renderRow(m, prev);
     m.el.replaceWith(n); m.el = n;
+    this.saveSoon();
   }
 
   // ------------------------------------------------------------ local send lifecycle (called by app.send)

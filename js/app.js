@@ -13,7 +13,8 @@ import { pushConfigured, pushAvailable, pushState, enablePush, disablePush, refr
 import { Prefs } from './prefs.js';
 import { P2P } from './p2p.js';
 import { isNative, appHidden, onAppState, setNativeTheme, nativeNotify, onOpenChat, nativeInfo } from './native.js';
-import { StatusStore, statusSection, openStatusSheet } from './status.js';
+import { StatusStore, statusSection, openStatusSheet, ringAvatar, openStatusOf } from './status.js';
+import { cacheGet, cachePut, cacheWipe, packChat, unpackChat, addCachedMsg } from './offline.js';
 import { OfficialView, OFFICIAL_ID, officialName, officialAvatar, officialBanner, verifiedBadge } from './official.js';
 
 const root = document.getElementById('app');
@@ -59,6 +60,8 @@ function consentBlock(checkbox) {
     checkbox ? h('label', { class: 'check' }, checkbox, h('span', null, 'I have read this notice and I agree. · મેં આ સૂચના વાંચી છે અને હું સંમત છું.')) : null);
 }
 
+const order4 = () => ['updates', 'calls', 'chats', 'you'];
+
 // ------------------------------------------------------------------ App
 class App {
   constructor(sb) {
@@ -93,8 +96,13 @@ class App {
       this.me = session.user;
       root.replaceChildren(h('div', { class: 'splash' }, h('div', { class: 'logo-orb' }), h('p', { class: 'muted' }, t('Unlocking your chats…'))));
       const { data: prof, error } = await this.sb.from('profiles').select('*').eq('id', this.me.id).maybeSingle();
-      if (error) throw error;
+      if (error) {
+        // No network: open with what this browser saved last time (WhatsApp-like).
+        if (isNetworkError(error) && await this.startOffline()) return;
+        throw error;
+      }
       this.profile = prof || { id: this.me.id };
+      cachePut(this.me.id, 'boot', { profile: this.profile });
       const { data: st } = await this.sb.rpc('my_account_status');
       const status = Array.isArray(st) ? st[0] : st;
       this.isAdmin = !!status?.is_admin;
@@ -108,33 +116,118 @@ class App {
     } finally { this.starting = false; }
   }
 
-  async enterApp() {
+  /** Open from this browser's cache when there is no network at start. */
+  async startOffline() {
+    try {
+      const boot = await cacheGet(this.me.id, 'boot');
+      const k = await S.kvGet('device:' + this.me.id).catch(() => null);
+      if (!boot?.profile?.username || !boot.profile.consent_at || !k) return false;
+      this.profile = boot.profile;
+      this.bootedOffline = true;
+      await this.enterApp(k);
+      return true;
+    } catch (e) { console.warn('offline start', e); return false; }
+  }
+
+  /** Chats, profiles and Updates saved last time: shown at once, and offline. */
+  async loadCached() {
+    const uid = this.me.id;
+    const [profs, list, ann] = await Promise.all([cacheGet(uid, 'profiles'), cacheGet(uid, 'chats'), cacheGet(uid, 'announcements')]);
+    for (const [id, p] of Object.entries(profs || {})) if (!this.profiles.has(id)) this.profiles.set(id, p);
+    if (!this.chats.size && Array.isArray(list)) for (const j of list) { const c = unpackChat(j); if (c) this.chats.set(c.id, c); }
+    if (!this.announcements.length && Array.isArray(ann)) this.announcements = ann;
+    this.renderChatList(); this.updateTitle();
+  }
+
+  saveChatsSoon = debounce(() => {
+    if (!this.me) return;
+    const ids = new Set([this.me.id]);
+    for (const c of this.chats.values()) { if (c.peer_id) ids.add(c.peer_id); if (c.last?.sender_id) ids.add(c.last.sender_id); }
+    cachePut(this.me.id, 'chats', [...this.chats.values()].map(packChat));
+    cachePut(this.me.id, 'profiles', Object.fromEntries([...ids].filter((id) => this.profiles.has(id)).map((id) => [id, this.profiles.get(id)])));
+  }, 800);
+
+  // ---------------------------------------------------------------- network state
+  /** Can we reach the server? (Any HTTP answer counts.) navigator.onLine alone lies on Wi-Fi without internet. */
+  async probe() {
+    try { await fetch(CONFIG.SUPABASE_URL + '/auth/v1/health', { headers: { apikey: CONFIG.SUPABASE_ANON_KEY }, cache: 'no-store' }); return true; } catch { return false; }
+  }
+  /** Lost the network: quiet "Waiting for network…" line, keep showing what we have, check every 5 s. */
+  goOffline() {
+    if (!this.me) return;
+    this.netState = 'offline'; this.setOffline(true);
+    if (!this.probeTimer) this.probeTimer = setInterval(async () => { if (navigator.onLine && await this.probe()) this.backOnline(); }, 5000);
+  }
+  noteError(err) { if (isNetworkError(err)) this.goOffline(); }
+  /** Network is back: finish an offline start, rejoin realtime, fetch what was missed, send the queue. */
+  async backOnline() {
+    clearInterval(this.probeTimer); this.probeTimer = null;
+    if (!this.me || this.syncing) return;
+    this.syncing = true; this.netState = 'connecting'; this.setOffline(false);
+    try {
+      if (this.bootedOffline) {
+        const { data: prof, error } = await this.sb.from('profiles').select('*').eq('id', this.me.id).maybeSingle();
+        if (error) throw error;
+        if (prof) { this.profile = prof; this.profiles.set(this.me.id, prof); cachePut(this.me.id, 'boot', { profile: prof }); }
+        const { data: st } = await this.sb.rpc('my_account_status');
+        const status = Array.isArray(st) ? st[0] : st;
+        this.isAdmin = !!status?.is_admin;
+        if (status?.blocked) { this.renderBlocked(status.reason); return; }
+        await this.ensureDeviceKey();
+        await this.prefs.load().catch(() => {});
+        this.bootedOffline = false;
+        refreshPush(this.sb);
+      }
+      for (const ch of this.subs) this.sb.removeChannel(ch);
+      this.subs = [];
+      this.subscribe();
+      this.status?.reset?.();
+      await this.loadChats();
+      this.status?.load(true);
+      this.loadAnnouncements();
+      this.sb.rpc('mark_delivered', { p_chat: null });
+      await this.flushOutbox();
+      if (this.view && this.view.chat.id !== OFFICIAL_ID) this.openChat(this.view.chat.id, false);
+    } catch (e) {
+      console.warn('back online', e); this.noteError(e);
+    } finally {
+      this.syncing = false;
+      if (this.netState === 'connecting') { this.netState = null; this.setOffline(false); }
+    }
+  }
+
+  async enterApp(offlineKey = null) {
     this.profiles.set(this.me.id, this.profile);
-    await this.ensureDeviceKey();
+    if (offlineKey) this.useKey(offlineKey); else await this.ensureDeviceKey();
     this.prefs = new Prefs(this);
     this.prefs.loadLocal();
-    await this.prefs.load().catch((e) => console.warn('prefs', e));
+    if (!offlineKey) await this.prefs.load().catch((e) => console.warn('prefs', e));
     this.renderShell();
+    this.status = new StatusStore(this);
+    await this.loadCached();
+    await this.status.loadCached();
     this.p2p = new P2P(this);
     this.calls = new CallManager(this);
     this.calls.init();
     this.subscribe();
     this.startPresence();
-    await this.loadChats();
-    this.status = new StatusStore(this);
-    this.status.load(true);
+    this.onOnline = () => this.backOnline();
+    this.onOffline = () => this.goOffline();
+    addEventListener('online', this.onOnline); addEventListener('offline', this.onOffline);
     onOpenChat((chat) => this.openFromNotification(chat));
-    if (isNative) this.autoNativePush();
-    this.sb.rpc('mark_delivered', { p_chat: null });
-    this.flushOutbox();
-    this.loadAnnouncements();
-    refreshPush(this.sb);
+    if (offlineKey) this.goOffline();
+    else {
+      await this.loadChats();
+      this.status.load(true);
+      if (isNative) this.autoNativePush();
+      this.sb.rpc('mark_delivered', { p_chat: null });
+      this.flushOutbox();
+      this.loadAnnouncements();
+      refreshPush(this.sb);
+      if (!navigator.onLine) this.goOffline();
+    }
     setTimeout(() => this.cleanupMedia(), 6000);
     this.intervals.push(setInterval(() => this.cleanupMedia(), 10 * 60e3));
-    this.onOnline = () => { this.setOffline(false); this.flushOutbox(); this.loadChats(); };
-    this.onOffline = () => this.setOffline(true);
-    addEventListener('online', this.onOnline); addEventListener('offline', this.onOffline);
-    this.setOffline(!navigator.onLine);
     const want = new URLSearchParams(location.search).get('chat') || sessionStorage.getItem('hush.open');
     const fromLink = new URLSearchParams(location.search).get('chat');
     if (fromLink) history.replaceState(history.state, '', location.pathname);   // opened from a notification
@@ -151,6 +244,7 @@ class App {
     this.subs = [];
     this.intervals.forEach(clearInterval); this.intervals = [];
     removeEventListener('online', this.onOnline); removeEventListener('offline', this.onOffline);
+    clearInterval(this.probeTimer); this.probeTimer = null; this.netState = null; this.bootedOffline = false;
     document.removeEventListener('visibilitychange', this.onVis);
     this.offAppState?.();
     this.stopAudio();
@@ -183,6 +277,9 @@ class App {
     } else if (hadOther) {
       this.later(() => this.replacedNotice(k), 400);
     }
+    this.useKey(k);
+  }
+  useKey(k) {
     this.kid = k.kid; this.priv = k.priv; this.myJwk = k.jwk;
     this.pubs.set(k.kid, { pub: k.pub, jwk: k.jwk, uid: this.me.id });
   }
@@ -346,7 +443,7 @@ class App {
       }
       const soft = isNetworkError(err) || isAuthError(err);
       await S.outboxPut({ id: item.id, chatId: item.chatId, at: item.at, row: item.row, path: item.path, data: item.uploaded ? null : item.data, uploaded: !!item.uploaded, failed: !soft, error: soft ? null : String(err.message || err) });
-      if (soft) view()?.markQueued(item.id);
+      if (soft) { view()?.markQueued(item.id); this.noteError(err); }
       else {
         view()?.markFailed(item.id);
         toast(/blocked/i.test(err.message || '') ? t('You can’t message this contact.') : t('Message not sent: {e}', { e: err.message || 'error' }));
@@ -369,12 +466,12 @@ class App {
   }
 
   async flushOutbox() {
-    if (!navigator.onLine || this.flushing) return;
+    if (this.netState === 'offline' || this.flushing) return;
     this.flushing = true;
     try {
       const items = await S.outboxAll();
       for (const it of items.sort((a, b) => a.at.localeCompare(b.at))) {
-        if (!navigator.onLine) break;
+        if (this.netState === 'offline') break;
         if (it.failed) continue;
         await this.deliver({ ...it });
       }
@@ -476,6 +573,7 @@ class App {
     if (mine && c) c.lastTick = 'sent';
     this.bumpChat(row.chat_id, row, d.payload, d.err);
     if (this.view?.chat.id === row.chat_id) this.view.onInsert(row);
+    else addCachedMsg(this.me.id, row.chat_id, { row, payload: d.payload, err: d.err, deleted: d.deleted });
     if (d.payload?.m?.p2p && !mine) this.p2p?.noteIncoming(row, d.payload);
     if (!mine) {
       this.deliveredSoon();
@@ -537,7 +635,8 @@ class App {
   // ---------------------------------------------------------------- Vayro Official (broadcasts)
   async loadAnnouncements(live = false) {
     const { data, error } = await this.sb.rpc('my_announcements', { p_limit: 50 });
-    if (error) { console.warn('announcements', error.message); return; }
+    if (error) { console.warn('announcements', error.message); this.noteError(error); return; }
+    cachePut(this.me.id, 'announcements', data || []);
     const before = new Set(this.announcements.map((a) => a.id));
     this.announcements = data || [];
     const fresh = this.announcements.filter((a) => !before.has(a.id));
@@ -734,7 +833,8 @@ class App {
     this.showArchived = false;
     this.searchIn = h('input', { class: 'search', type: 'search', placeholder: t('Search'), 'aria-label': t('Search chats'), oninput: () => this.renderChatList() });
     this.listEl = h('div', { class: 'chat-list', role: 'list' });
-    this.offlineEl = h('div', { class: 'offline-bar', hidden: true }, icon('wifiOff', 16), ' ', t('Offline — messages will send when you reconnect'));
+    this.offlineEl = h('div', { class: 'offline-bar', hidden: true, role: 'status' }, h('span', { class: 'spinner tiny' }), h('span'));
+    this.netLineEl = h('div', { class: 'net-line', hidden: true, role: 'status' }, h('span', { class: 'spinner tiny' }), h('span'));
     this.meAv = h('button', { class: 'me-btn', type: 'button', 'aria-label': t('Settings'), onclick: () => this.openSettings() }, avatar(this.myName(), this.avatarUrl(this.profile), 38));
     const wordmark = h('h1', { class: 'wordmark' }, h('span', { class: 'wm-logo', 'aria-hidden': 'true' }), CONFIG.APP_NAME);
     const themeBtn = iconBtn(document.documentElement.dataset.theme === 'light' ? 'moon' : 'sun', t('Light / dark'), (e) => { this.toggleTheme(); e.currentTarget.replaceChildren(icon(document.documentElement.dataset.theme === 'light' ? 'moon' : 'sun')); });
@@ -748,7 +848,7 @@ class App {
         h('div', { class: 'm-pill lg-glass' },
           h('button', { type: 'button', 'aria-label': t('Camera'), onclick: () => this.cameraShot() }, icon('camera', 23))),
         h('button', { class: 'm-round m-plus', type: 'button', 'aria-label': t('New chat'), onclick: () => this.newChat() }, icon('plus', 24))),
-      this.mTitle);
+      this.mTitle, this.netLineEl);
     this.bindTitleGesture(this.mTitle); this.bindTitleGesture(wordmark);
     this.searchWrap = h('div', { class: 'search-wrap' }, icon('search', 18), this.searchIn);
     this.chipsEl = h('div', { class: 'chips', role: 'tablist' });
@@ -781,7 +881,14 @@ class App {
       h('p', { class: 'small muted' }, icon('lock', 13), ' ', t('Your messages are end-to-end encrypted')));
   }
 
-  setOffline(off) { if (this.offlineEl) this.offlineEl.hidden = !off; document.body.classList.toggle('is-offline', !!off); }
+  /** Quiet network line under the title (and in the open chat's header), like WhatsApp. */
+  netText() { return this.netState === 'offline' ? t('Waiting for network…') : this.netState === 'connecting' ? t('Connecting…') : ''; }
+  setOffline() {
+    const txt = this.netText();
+    for (const el of [this.offlineEl, this.netLineEl]) if (el) { el.hidden = !txt; el.lastChild.textContent = txt; }
+    document.body.classList.toggle('is-offline', this.netState === 'offline');
+    this.view?.renderStatus?.();
+  }
 
   // ---------------------------------------------------------------- tabs (mobile)
   showTab(tab) {
@@ -789,6 +896,9 @@ class App {
     const order = ['updates', 'calls', 'chats', 'you'];
     const dir = Math.sign(order.indexOf(tab) - order.indexOf(this.tab));
     this.tab = tab; this.shell.dataset.tab = tab;
+    // Start the glass selector first: it runs on the compositor, so drawing the
+    // new section below can't make it stutter.
+    this.renderTabbar();
     // Section switch: the new content slides in from the side of its tab (like the app).
     if (dir && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
       const pane = this.shell.querySelector('.pane-list');
@@ -804,83 +914,112 @@ class App {
   renderTabbar() {
     if (!this.tabbar) return;
     const unread = this.visibleChats().filter((c) => !this.prefs.isArchived(c.id) && !this.prefs.isMuted(c.id) && (c.unread || this.prefs.get(c.id).marked_unread)).length;
-    const tab = (id, ic, label, badge) => h('button', { class: 'tab' + (this.tab === id ? ' active' : ''), type: 'button', role: 'tab', 'aria-selected': String(this.tab === id), onclick: () => { haptic(4); this.showTab(id); } },
-      h('span', { class: 'tab-ic' }, typeof ic === 'string' ? icon(ic, 25) : ic, badge ? h('span', { class: 'tbadge' }, badge > 99 ? '99+' : String(badge)) : null),
-      h('span', { class: 'tab-label' }, label));
+    const order = ['updates', 'calls', 'chats', 'you'];
+    // BUG FIX (selector not sliding): the bar used to be rebuilt with
+    // replaceChildren() on every title / badge update, which also detached and
+    // re-inserted the glass pill mid-move. Now the pill and the four buttons are
+    // made once and only updated in place, so a move is never interrupted.
     if (!this.tabPill) {
       this.tabPill = h('span', { class: 'tab-pill', 'aria-hidden': 'true' });
+      this.tabEls = {};
+      const mk = (id) => h('button', { class: 'tab', type: 'button', role: 'tab', dataset: { tab: id }, onclick: () => { haptic(4); this.showTab(id); } },
+        h('span', { class: 'tab-ic' }), h('span', { class: 'tab-label' }));
+      for (const id of order) this.tabEls[id] = mk(id);
+      this.tabbar.setAttribute('role', 'tablist');
+      this.tabbar.replaceChildren(this.tabPill, ...order.map((id) => this.tabEls[id]));
       this.bindTabDrag();
       addEventListener('resize', () => this.moveTabPill(true));
     }
-    this.tabbar.replaceChildren(
-      this.tabPill,
-      tab('updates', 'updates', t('Updates'), this.officialUnread() + (this.tab === 'updates' ? 0 : this.status?.unseenPeople() || 0)),
-      tab('calls', 'phone', t('Calls'), this.missedCalls()),
-      tab('chats', 'chat', t('Chats'), unread),
-      tab('you', avatar(this.myName(), this.avatarUrl(this.profile), 27, 'tab-av'), t('You')));
+    const badges = { updates: this.officialUnread() + (this.tab === 'updates' ? 0 : this.status?.unseenPeople() || 0), calls: this.missedCalls(), chats: unread, you: 0 };
+    const labels = { updates: t('Updates'), calls: t('Calls'), chats: t('Chats'), you: t('You') };
+    const avKey = this.myName() + '|' + (this.avatarUrl(this.profile) || '');
+    for (const id of order) {
+      const el = this.tabEls[id], on = this.tab === id;
+      el.classList.toggle('active', on); el.setAttribute('aria-selected', String(on));
+      const lab = el.querySelector('.tab-label'); if (lab.textContent !== labels[id]) lab.textContent = labels[id];
+      const ic = el.querySelector('.tab-ic'), b = badges[id], bt = b ? (b > 99 ? '99+' : String(b)) : '';
+      const key = (id === 'you' ? avKey : id) + '#' + bt;
+      if (ic.dataset.k !== key) {
+        ic.dataset.k = key;
+        ic.replaceChildren(id === 'you' ? avatar(this.myName(), this.avatarUrl(this.profile), 27, 'tab-av') : icon({ updates: 'updates', calls: 'phone', chats: 'chat' }[id], 25), bt ? h('span', { class: 'tbadge' }, bt) : '');
+      }
+    }
     this.moveTabPill();
   }
 
-  /** Liquid-glass selector (port of the app's glass_nav): the leading edge runs
-   *  ahead (easeOutCubic), the trailing edge catches up with a soft overshoot
-   *  (easeOutBack), and the drop bulges a little while it moves. */
+  /** Liquid-glass selector (port of the app's glass_nav). It moves with a
+   *  compositor animation on `transform` only (Web Animations API), so it stays
+   *  smooth while the new section is being drawn: it stretches towards the new
+   *  tab, bulges a little, overshoots and settles. */
+  pillGeom() {
+    const bar = this.tabbar, tabs = order4().map((id) => this.tabEls?.[id]);
+    const a = tabs[0]; if (!a || !a.offsetWidth) return null;
+    return { x0: a.offsetLeft, tw: a.offsetWidth + 2, w: a.offsetWidth, bar };
+  }
+
+  pillX(at) { const g = this.pillGeom(); return g ? g.x0 + at * g.tw : 0; }
+
+  /** Where the pill is on screen right now, in tab units (also mid-animation). */
+  pillNow() {
+    const g = this.pillGeom(), pill = this.tabPill; if (!g || !pill) return null;
+    const m = new DOMMatrixReadOnly(getComputedStyle(pill).transform);
+    return (m.m41 - g.x0) / g.tw;
+  }
+
+  setPillAt(at, stretch = 1, bulge = 1) {
+    const g = this.pillGeom(), pill = this.tabPill; if (!g || !pill) return;
+    pill.style.width = g.w + 'px';
+    pill.style.transform = `translate3d(${g.x0 + at * g.tw}px,0,0) scale(${stretch},${bulge})`;
+    const over = Math.max(0, Math.min(3, Math.round(at)));
+    order4().forEach((id, i) => this.tabEls[id].classList.toggle('under', i === over));
+  }
+
   moveTabPill(instant = false) {
-    const pill = this.tabPill, bar = this.tabbar; if (!pill || !bar) return;
-    const tabs = [...bar.querySelectorAll('.tab')]; if (!tabs.length) return;
-    const to = Math.max(0, ['updates', 'calls', 'chats', 'you'].indexOf(this.tab));
-    const place = (l, r, bulge = 0) => {
-      const a = tabs[0], tw = a.offsetWidth + 2;
-      if (!a.offsetWidth) return false;
-      pill.style.left = (a.offsetLeft + l * tw) + 'px';
-      pill.style.width = ((r - l) * tw - 2) + 'px';
-      pill.style.transform = `scaleY(${1 + bulge * 0.08})`;
-      const over = Math.max(0, Math.min(tabs.length - 1, Math.round((l + r) / 2 - 0.5)));
-      tabs.forEach((el, i) => el.classList.toggle('under', i === over));
-      return true;
-    };
-    cancelAnimationFrame(this.pillRaf);
-    const from = this.pillAt ?? to;
-    if (instant || from === to || this.pillDrag != null || matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      if (this.pillDrag == null) { this.pillAt = to; place(to, to + 1); }
-      return;
-    }
-    const outCubic = (x) => 1 - Math.pow(1 - x, 3);
-    const outBack = (x) => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); };
-    const iv = (x, a, b, f) => f(Math.min(1, Math.max(0, (x - a) / (b - a))));
-    const d = to - from, t0 = performance.now(), dur = 560;
-    const step = (now) => {
-      const k = Math.min(1, (now - t0) / dur);
-      const lead = iv(k, 0, 0.72, outCubic), trail = iv(k, 0.12, 1, outBack);
-      let l, r;
-      if (d >= 0) { r = from + 1 + d * lead; l = from + d * trail; } else { l = from + d * lead; r = from + 1 + d * trail; }
-      if (r - l < 0.62) { const m = (l + r) / 2; l = m - 0.31; r = m + 0.31; }
-      this.pillAt = (l + r) / 2 - 0.5;
-      place(l, r, Math.sin(Math.PI * k));
-      if (k < 1) this.pillRaf = requestAnimationFrame(step); else { this.pillAt = to; place(to, to + 1); }
-    };
-    this.pillRaf = requestAnimationFrame(step);
+    const pill = this.tabPill; if (!pill || !this.pillGeom()) return;
+    const to = Math.max(0, order4().indexOf(this.tab));
+    if (this.pillDrag != null) return;
+    if (this.pillTarget === to && !instant && this.pillAnim?.playState === 'running') return; // already going there
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const from = this.pillAnim?.playState === 'running' ? this.pillNow() : (this.pillAt ?? to);
+    this.pillAnim?.cancel(); this.pillAnim = null;
+    this.pillTarget = to; this.pillAt = to;
+    this.setPillAt(to);
+    if (instant || reduce || from == null || Math.abs(from - to) < 0.01) return;
+    const g = this.pillGeom(), x = (at) => g.x0 + at * g.tw;
+    const d = to - from, dist = Math.abs(d), dir = Math.sign(d);
+    const sx = 1 + Math.min(0.55, 0.22 + dist * 0.14);         // stretch along the move
+    const tr = (at, a, b = 1) => `translate3d(${x(at)}px,0,0) scale(${a},${b})`;
+    this.pillAnim = pill.animate([
+      { transform: tr(from, 1), offset: 0, easing: 'cubic-bezier(.3,0,.2,1)' },
+      { transform: tr(from + d * 0.5, sx, 1.07), offset: 0.42, easing: 'cubic-bezier(.2,.6,.3,1)' },
+      { transform: tr(to + dir * 0.06, 0.94, 1.02), offset: 0.78, easing: 'cubic-bezier(.4,0,.4,1)' },
+      { transform: tr(to, 1, 1), offset: 1 },
+    ], { duration: Math.min(620, 420 + dist * 60), fill: 'none' });
+    this.pillAnim.onfinish = () => { this.pillAnim = null; };
   }
 
   /** Drag the selector with a finger; it snaps to the nearest tab (like the app). */
   bindTabDrag() {
     const bar = this.tabbar; let x0 = 0, at0 = 0, moved = false;
-    const order = ['updates', 'calls', 'chats', 'you'];
-    bar.addEventListener('pointerdown', (e) => { x0 = e.clientX; at0 = this.pillAt ?? order.indexOf(this.tab); moved = false; this.pillDragging = true; });
+    const order = order4();
+    bar.addEventListener('pointerdown', (e) => {
+      x0 = e.clientX; moved = false; this.pillDragging = true;
+      at0 = this.pillAnim?.playState === 'running' ? this.pillNow() : (this.pillAt ?? order.indexOf(this.tab));
+    });
     bar.addEventListener('pointermove', (e) => {
       if (!this.pillDragging) return;
-      const tw = (bar.querySelector('.tab')?.offsetWidth || 80) + 2, dx = e.clientX - x0;
+      const g = this.pillGeom(); if (!g) return;
+      const dx = e.clientX - x0;
       if (!moved && Math.abs(dx) < 10) return;
-      moved = true; this.pillDrag = Math.max(-0.15, Math.min(order.length - 0.85, at0 + dx / tw));
-      const tabs = [...bar.querySelectorAll('.tab')], a = tabs[0];
-      this.tabPill.style.left = (a.offsetLeft + this.pillDrag * tw) + 'px';
-      this.tabPill.style.width = (tw - 2) + 'px';
-      this.tabPill.style.transform = 'scaleY(1.08)';
+      if (!moved) { this.pillAnim?.cancel(); this.pillAnim = null; }
+      moved = true; this.pillDrag = Math.max(-0.15, Math.min(order.length - 0.85, at0 + dx / g.tw));
+      this.setPillAt(this.pillDrag, 1.06, 1.08);
     });
     const end = () => {
       if (!this.pillDragging) return; this.pillDragging = false;
       if (!moved || this.pillDrag == null) { this.pillDrag = null; return; }
       const target = Math.max(0, Math.min(order.length - 1, Math.round(this.pillDrag)));
-      this.pillAt = this.pillDrag; this.pillDrag = null; moved = false;
+      this.pillAt = this.pillDrag; this.pillDrag = null; this.pillTarget = null; moved = false;
       this.pillDragSuppress = true; setTimeout(() => { this.pillDragSuppress = false; }, 60);
       haptic(4);
       if (order[target] === this.tab) this.moveTabPill(); else this.showTab(order[target]);
@@ -927,6 +1066,9 @@ class App {
       this.tabBody.scrollTop = keep;
     }
     this.renderTabbar();
+    // Status rings around photos in the chat list and the open chat's header.
+    this.renderChatList();
+    this.view?.refreshHeadAvatar?.();
   }
 
   callLog() { try { return JSON.parse(localStorage.getItem('hush.calls.' + this.me.id) || '[]'); } catch { return []; } }
@@ -967,7 +1109,14 @@ class App {
   // ---------------------------------------------------------------- chat list
   async loadChats() {
     const { data, error } = await this.sb.rpc('my_chats');
-    if (error) { console.warn(error); if (!this.chats.size) this.listEl?.replaceChildren(h('p', { class: 'muted pad' }, t('Could not load chats.'))); return; }
+    if (error) {
+      console.warn(error);
+      // Offline: keep showing the saved list; never an error screen.
+      if (isNetworkError(error)) { this.goOffline(); return; }
+      if (!this.chats.size) this.listEl?.replaceChildren(h('p', { class: 'muted pad' }, t('Could not load chats.')));
+      return;
+    }
+    if (this.netState === 'offline') this.backOnline();
     const peers = data.filter((c) => c.peer_id && !this.profiles.has(c.peer_id)).map((c) => c.peer_id);
     if (peers.length) {
       const { data: ps } = await this.sb.from('profiles').select('id,username,display_name,about,avatar_path,current_key_id,last_seen').in('id', peers);
@@ -993,6 +1142,7 @@ class App {
     this.chats = next;
     this.renderChatList();
     this.updateTitle();
+    this.saveChatsSoon();
   }
 
   bumpChat(chatId, row, payload, err) {
@@ -1001,6 +1151,7 @@ class App {
     if (row.sender_id === this.me.id) c.rc = new Map();
     this.renderChatList();
     this.updateTitle();
+    this.saveChatsSoon();
   }
 
   updateTitle() {
@@ -1100,7 +1251,9 @@ class App {
     const tick = mineLast ? (c.lastTick === 'read' ? icon('checks', 15, 'ci-tick read') : c.lastTick === 'delivered' ? icon('checks', 15, 'ci-tick') : icon('check', 14, 'ci-tick')) : null;
     const unread = c.unread || pf.marked_unread;
     const el = h('button', { class: 'chat-item' + (this.view?.chat.id === c.id ? ' active' : '') + (unread ? ' has-unread' : '') + (muted ? ' muted-chat' : ''), type: 'button', role: 'listitem', dataset: { chat: c.id }, onclick: () => this.openChat(c.id) },
-      c.is_group ? h('div', { class: 'avatar group-av' }, icon('users', 22)) : avatar(name, this.avatarUrl(this.profiles.get(c.peer_id)), 50),
+      c.is_group ? h('div', { class: 'avatar group-av' }, icon('users', 22))
+        // Their photo, with the status ring; tapping it opens the status (else the chat).
+        : h('span', { class: 'ci-av', onclick: (e) => { if (openStatusOf(this, c.peer_id)) e.stopPropagation(); } }, ringAvatar(this, c.peer_id, name, 50)),
       h('div', { class: 'ci-body' },
         h('div', { class: 'ci-top' }, h('span', { class: 'ci-name' }, name), h('time', { class: 'ci-time' }, last ? fmtListTime(last.created_at) : '')),
         h('div', { class: 'ci-bottom' },

@@ -577,3 +577,39 @@ class _StatusViewerState extends State<StatusViewer> with SingleTickerProviderSt
     );
   }
 }
+
+/// A contact's photo with the WhatsApp status ring (green = not seen yet,
+/// grey = seen) while they have a status I can see; else just the photo.
+/// The whole thing stays [size] wide, the photo shrinks inside the ring.
+class RingAvatar extends StatelessWidget {
+  const RingAvatar({super.key, required this.userId, required this.name, this.url, this.size = 48});
+  final String? userId;
+  final String name;
+  final String? url;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final app = context.read<VayroApp>();
+    return ListenableBuilder(
+      listenable: app.status,
+      builder: (context, _) {
+        final ring = ringOf(app.status.of(userId));
+        if (ring.isEmpty) return Avatar(name: name, url: url, id: userId, size: size);
+        return SizedBox(
+          width: size,
+          height: size,
+          child: StatusRing(seen: ring, size: size, child: Avatar(name: name, url: url, id: userId, size: size - 8)),
+        );
+      },
+    );
+  }
+}
+
+/// Tap on a contact's photo (chat header, chat list): open their status when
+/// they have one I can see, like WhatsApp; otherwise do [orElse].
+Future<void> tapAvatar(BuildContext context, String? userId, Future<void> Function() orElse) async {
+  final g = context.read<VayroApp>().status.of(userId);
+  if (g == null) return orElse();
+  await openStatusViewer(context, g.items, start: g.startIndex);
+}

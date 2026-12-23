@@ -48,6 +48,13 @@ export const kvGet = (k) => tx(['kv'], 'readonly', (t) => req(t.objectStore('kv'
 export const kvSet = (k, v) => tx(['kv'], 'readwrite', (t) => { t.objectStore('kv').put(v, k); });
 export const kvDel = (k) => tx(['kv'], 'readwrite', (t) => { t.objectStore('kv').delete(k); });
 
+/** Delete every kv entry whose key starts with `prefix` (offline cache wipe). */
+export const kvDelPrefix = (prefix) => tx(['kv'], 'readwrite', (t) => new Promise((res) => {
+  const cur = t.objectStore('kv').openCursor();
+  cur.onsuccess = () => { const c = cur.result; if (!c) return res(); if (String(c.key).startsWith(prefix)) c.delete(); c.continue(); };
+  cur.onerror = () => res();
+}));
+
 // ---- media cache with LRU eviction
 let total = null; // bytes, lazily computed
 async function computeTotal() {
@@ -118,5 +125,5 @@ export async function wipeAll() {
   const db = await open();
   db.close(); dbp = null; total = null;
   await new Promise((res) => { const r = indexedDB.deleteDatabase(DB_NAME); r.onsuccess = r.onerror = r.onblocked = () => res(); });
-  try { const names = await caches.keys(); await Promise.all(names.filter((n) => n.startsWith('hush-media')).map((n) => caches.delete(n))); } catch {}
+  try { const names = await caches.keys(); await Promise.all(names.filter((n) => n.startsWith('hush-media') || n === 'hush-avatars').map((n) => caches.delete(n))); } catch {}
 }

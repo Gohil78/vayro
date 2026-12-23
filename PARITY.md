@@ -37,7 +37,7 @@ Legend: ✅ has it · ⚠️ partly · ❌ missing · **Action** = what this bra
 | Camera shortcut (take photo → pick chat → send) | ✅ camera pill | ❌ | **Done**: camera button in the Chats header |
 | New chat (username / exact email), new group | ✅ | ✅ | — |
 | "Active on another device" / "new device, new keys" notices | ✅ | ✅ | — |
-| Offline bar | ✅ | ⚠️ (polling fallback, no bar) | Not changed |
+| Offline mode + "Waiting for network…" line (cached chats, messages, statuses, avatars) | ✅ (1.0.8, `js/offline.js`, IndexedDB AES-GCM) | ✅ (1.0.8, `offline_cache.dart`) | **Done (1.0.8)** |
 
 ## Chat screen
 
@@ -112,7 +112,7 @@ Legend: ✅ has it · ⚠️ partly · ❌ missing · **Action** = what this bra
 3. **Accept / Decline buttons on the ringing notification itself**: tapping the notification opens the call screen; the buttons on the notification are not added (needs a native call-style notification).
 4. **"Vayro Official" row inside the chat list**: app keeps it in the Updates tab.
 5. **Sign out & wipe**, **admin link**: web only. **Help and feedback**: app only.
-6. **Offline bar**: web only (the app silently polls while offline).
+6. ~~Offline bar~~: done in 1.0.8 (both).
 7. **Call log** is per device on both (web: per browser, app: per phone), by design (never stored on the server).
 
 ## Notes found during the audit (not changed)

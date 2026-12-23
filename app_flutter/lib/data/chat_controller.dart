@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
@@ -11,6 +12,7 @@ import '../util/format.dart';
 import 'media_prep.dart';
 import 'secure_store.dart';
 import 'models.dart';
+import 'offline_cache.dart';
 import 'vayro_app.dart';
 
 /// State of one open chat: messages, receipts, typing, presence, sending.
@@ -68,7 +70,10 @@ class ChatController extends ChangeNotifier {
   Future<void> open() async {
     app.openChatId = chat.id;
     _sub = app.events.listen(_onEvent);
+    app.addListener(_appChanged);
+    _netLine = app.netLine;
     _joinRealtime();
+    await _loadCached();
     await _loadInitial();
     unawaited(_checkKeyChange());
     unawaited(app.markRead(chat.id));
@@ -103,9 +108,67 @@ class ChatController extends ChangeNotifier {
     }
   }
 
+  String? _netLine;
+
+  /// Network state changed ("Waiting for network…" in the header).
+  void _appChanged() {
+    final n = app.netLine;
+    if (n != _netLine) {
+      _netLine = n;
+      changed();
+    }
+  }
+
+  Timer? _saveTimer;
+
+  /// Keep the newest messages of this chat on the phone (offline reading).
+  void _saveSoon() {
+    if (_saveTimer != null || app.offline == null) return;
+    _saveTimer = Timer(const Duration(milliseconds: 1500), _saveNow);
+  }
+
+  void _saveNow() {
+    _saveTimer?.cancel();
+    _saveTimer = null;
+    if (!loading) unawaited(app.offline?.saveMessages(chat.id, msgs));
+  }
+
+  /// Messages saved last time, shown at once (and when there is no network).
+  Future<void> _loadCached() async {
+    try {
+      final cached = await app.offline?.loadMessages(chat.id) ?? const <ChatMessage>[];
+      final cleared = app.prefOf(chat.id).clearedAt;
+      for (final m in cached) {
+        if (cleared != null && !m.createdAt.isAfter(cleared)) continue;
+        if (_byId.containsKey(m.id)) continue;
+        _byId[m.id] = m;
+        msgs.add(m);
+      }
+      _addQueued();
+      if (msgs.isNotEmpty) {
+        msgs.sort((a, b) => a.createdAt.compareTo(b.createdAt));
+        loading = false;
+        if (_alive) notifyListeners();
+      }
+    } catch (_) {}
+  }
+
+  /// Messages written offline that wait for the network (clock icon).
+  void _addQueued() {
+    for (final m in app.queuedFor(chat.id)) {
+      final have = _byId[m.id];
+      if (have != null && have != m) msgs.remove(have);
+      if (have == m) continue;
+      _byId[m.id] = m;
+      msgs.add(m);
+    }
+  }
+
   @override
   void dispose() {
     _alive = false;
+    app.removeListener(_appChanged);
+    if (_saveTimer != null) _saveNow();
     _poll?.cancel();
     if (app.openChatId == chat.id) app.openChatId = null;
     _sub?.cancel();
@@ -127,7 +190,10 @@ class ChatController extends ChangeNotifier {
   }
 
   void changed() {
-    if (_alive) notifyListeners();
+    if (_alive) {
+      notifyListeners();
+      _saveSoon();
+    }
   }
 
   ChatMessage? byId(String id) => _byId[id];
@@ -218,26 +284,61 @@ class ChatController extends ChangeNotifier {
   }
 
   Future<void> _loadInitial() async {
-    try {
-      if (!chat.isGroup && chat.peerId != null) {
+    if (!chat.isGroup && chat.peerId != null) {
+      lastSeen = app.profiles[chat.peerId]?.lastSeen;
+      try {
         final p = await app.refreshProfile(chat.peerId!);
         lastSeen = p?.lastSeen;
+      } catch (e) {
+        app.noteError(e);
       }
+    }
+    try {
+      if (!app.online) throw const SocketException('offline');
       final rows = await app.fetchPage(chat.id);
       hasMore = rows.length >= VayroConfig.pageSize;
       final ms = await _hydrate(rows);
-      for (final m in ms) {
-        if (_byId.containsKey(m.id)) continue;
-        _byId[m.id] = m;
-        msgs.add(m);
-      }
-      msgs.sort((a, b) => a.createdAt.compareTo(b.createdAt));
+      _merge(ms);
       loadError = null;
+      app.noteOk();
     } catch (e) {
-      loadError = 'Could not load messages.';
+      app.noteError(e);
+      // Offline (or the server hiccupped) with messages on the phone: show
+      // those, quietly. Only an empty chat with no network says anything.
+      loadError = msgs.isEmpty && !isNetworkError(e) ? 'Could not load messages.' : null;
     } finally {
+      _addQueued();
+      msgs.sort((a, b) => a.createdAt.compareTo(b.createdAt));
       loading = false;
       changed();
+    }
+  }
+
+  /// Add new rows, refresh the ones we already show (receipts, edits...).
+  void _merge(List<ChatMessage> ms) {
+    // A full page that shares nothing with what we show: there may be a gap
+    // between the saved messages and this page, so start again from the page
+    // (older ones load on scroll as usual).
+    if (ms.length >= VayroConfig.pageSize && !ms.any((m) => _byId.containsKey(m.id))) {
+      msgs.removeWhere((m) => !app.isQueued(m.id) && !m.pending && !m.failed);
+      _byId.removeWhere((id, m) => !msgs.contains(m));
+    }
+    for (final m in ms) {
+      final have = _byId[m.id];
+      if (have == null) {
+        _byId[m.id] = m;
+        msgs.add(m);
+      } else if (!app.isQueued(have.id)) {
+        have.row = {...have.row, ...m.row};
+        have.receipts.addAll(m.receipts);
+        have.reactions
+          ..clear()
+          ..addAll(m.reactions);
+        if (m.payload != null) have.payload = m.payload;
+        have.err = m.payload != null ? null : m.err;
+        have.deleted = m.deleted;
+        have.pending = false;
+      }
     }
   }
 
@@ -245,25 +346,15 @@ class ChatController extends ChangeNotifier {
   /// have been disconnected): add what we missed, refresh receipts.
   Future<void> _catchUp() async {
     try {
-      final ms = await _hydrate(await app.fetchPage(chat.id));
-      for (final m in ms) {
-        final have = _byId[m.id];
-        if (have == null) {
-          _byId[m.id] = m;
-          msgs.add(m);
-        } else {
-          have.row = {...have.row, ...m.row};
-          have.receipts.addAll(m.receipts);
-          have.reactions
-            ..clear()
-            ..addAll(m.reactions);
-          if (m.payload != null) have.payload = m.payload;
-          have.deleted = m.deleted;
-        }
-      }
+      final rows = await app.fetchPage(chat.id);
+      if (!hasMore) hasMore = rows.length >= VayroConfig.pageSize;
+      _merge(await _hydrate(rows));
       msgs.sort((a, b) => a.createdAt.compareTo(b.createdAt));
+      loadError = null;
       changed();
-    } catch (_) {}
+    } catch (e) {
+      app.noteError(e);
+    }
   }
 
   Future<void> loadOlder() async {
@@ -326,6 +417,14 @@ class ChatController extends ChangeNotifier {
         changed();
       case Resync():
         await _catchUp();
+      case LocalChanged(:final id):
+        final m = app.outbox.byId(id)?.m;
+        if (m != null && !_byId.containsKey(id) && m.row['chat_id'] == chat.id) {
+          _byId[id] = m;
+          msgs.add(m);
+          msgs.sort((a, b) => a.createdAt.compareTo(b.createdAt));
+        }
+        if (_byId.containsKey(id)) changed();
       case ReceiptChanged(:final receipt):
         final m = _byId[receipt['message_id']];
         if (m == null || m.senderId != app.uid) return;
@@ -450,6 +549,8 @@ class ChatController extends ChangeNotifier {
     if (typers.isNotEmpty) {
       return chat.isGroup ? '${typers.map((u) => app.nameOf(u).split(' ').first).join(', ')} ${t('typing…')}' : t('typing…');
     }
+    final net = app.netLine;
+    if (net != null) return net;
     if (chat.isGroup) return t('{n} members', {'n': chat.memberCount});
     if (peerOnline) return t('online');
     return fmtLastSeen(lastSeen);

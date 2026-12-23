@@ -1,15 +1,16 @@
 // Vayro service worker: offline app shell + CDN module cache.
 // Bump VERSION when you change files so phones pick up the update.
-const VERSION = 'hush-v3.3.0'; // 1.0.7: Status (Updates tab), group admins, WhatsApp composer
+const VERSION = 'hush-v3.4.0'; // 1.0.8: offline mode (cached chats/messages/statuses), avatar cache
 const SHELL = [
   './', './index.html', './privacy.html', './manifest.webmanifest', './config.js',
   './css/app.css',
   './js/app.js', './js/chatview.js', './js/calls.js', './js/crypto.js', './js/emoji.js',
   './js/media.js', './js/store.js', './js/supa.js', './js/util.js', './js/push.js', './js/official.js',
-  './js/i18n.js', './js/i18n-dict.js', './js/native.js', './js/prefs.js', './js/p2p.js', './js/opfs-worker.js', './js/status.js',
+  './js/i18n.js', './js/i18n-dict.js', './js/native.js', './js/prefs.js', './js/p2p.js', './js/opfs-worker.js', './js/status.js', './js/offline.js',
   './admin.html', './js/admin.js',
   './icons/icon-192.png', './icons/icon-512.png', './icons/favicon-32.png', './icons/logo-mark.svg',
 ];
+const AVATARS = 'hush-avatars';
 const CDN = /^https:\/\/(esm\.sh|cdn\.jsdelivr\.net|www\.gstatic\.com\/firebasejs)\//;
 
 self.addEventListener('install', (e) => {
@@ -29,7 +30,18 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
 
-  // Never cache Supabase API / storage / realtime traffic (it is private and live).
+  // Public profile photos: stale-while-revalidate in their own cache, so photos show offline.
+  // (Wiped on sign out by store.wipeAll; not touched by version bumps.)
+  if (/\.supabase\.(co|in)$/.test(url.hostname) && url.pathname.startsWith('/storage/v1/object/public/avatars/')) {
+    e.respondWith(caches.open(AVATARS).then(async (c) => {
+      const hit = await c.match(req);
+      const net = fetch(req).then((res) => { if (res.ok) c.put(req, res.clone()); return res; }).catch(() => hit || Response.error());
+      return hit || net;
+    }));
+    return;
+  }
+
+  // Never cache other Supabase API / storage / realtime traffic (it is private and live).
   if (/\.supabase\.(co|in)$/.test(url.hostname)) return;
 
   // CDN modules (supabase-js): cache-first, they are versioned.
