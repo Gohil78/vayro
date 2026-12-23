@@ -720,6 +720,33 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  /// "Email code" sign-in, same as the website: Supabase emails a sign-in
+  /// link and a one-time code; a new account is created when needed.
+  Future<String?> sendLoginCode(String email) async {
+    try {
+      await sb.auth.signInWithOtp(email: email.trim().toLowerCase(), emailRedirectTo: VayroConfig.websiteUrl, shouldCreateUser: true);
+      return null;
+    } on AuthException catch (e) {
+      return e.message;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  /// Checks the code from the email; on success the auth listener signs in.
+  Future<String?> verifyLoginCode(String email, String code) async {
+    final c = code.replaceAll(RegExp(r'\s'), '');
+    if (c.isEmpty) return 'Code from email';
+    try {
+      await sb.auth.verifyOTP(email: email.trim().toLowerCase(), token: c, type: OtpType.email);
+      return null;
+    } on AuthException catch (e) {
+      return e.message;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
   /// Same rules as the website: at least 8 characters, no confirmation email.
   Future<String?> signUp(String email, String password) async {
     if (password.length < 8) return 'Use at least 8 characters for your password.';
