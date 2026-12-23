@@ -146,11 +146,11 @@ class _ChatScreenState extends State<ChatScreen> {
           final x = await picker.pickImage(source: ImageSource.camera, maxWidth: 1600, maxHeight: 1600, imageQuality: 82);
           if (x != null) files.add((x.name, () async => x.length(), x.readAsBytes, () async => x.path));
         case 'video':
-          final x = await picker.pickVideo(source: ImageSource.gallery);
-          if (x != null) files.add((x.name, () async => x.length(), x.readAsBytes, () async => x.path));
         case 'doc':
-          for (final f in await FilePicker.pickFiles()) {
-            files.add((f.name, f.length, f.readAsBytes, () => localFileOf(f.path, f.name, f.readAsByteStream)));
+          // No copy into the cache: a big video / file is read straight from
+          // where it is (content://), in blocks, when it is sent.
+          for (final f in await pickFilesNoCopy(type: choice == 'video' ? FileType.video : FileType.any)) {
+            files.add((f.name, () async => f.size, f.readAll, () async => f.source));
           }
       }
     } catch (e) {

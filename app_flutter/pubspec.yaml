@@ -45,6 +45,8 @@ dependencies:
   cryptography_flutter: ^2.3.4
   provider: ^6.1.6
   file_picker: ^13.6.3
+  # FilePickerAndroidOptions: pick big files without copying them to the cache
+  android_file_picker: ^2.4.1
   image_picker: ^1.2.4
   path_provider: ^2.1.7
   http: ^1.7.0

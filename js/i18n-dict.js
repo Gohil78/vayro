@@ -495,6 +495,8 @@ export const GU = {
  "{a} removed {b}": "{a} એ {b} ને કાઢ્યા",
  "Waiting for network…": "નેટવર્કની રાહ જોઈ રહ્યા છીએ…",
  "No internet connection. Vayro connects by itself when the network is back.": "ઇન્ટરનેટ કનેક્શન નથી. નેટવર્ક પાછું આવશે ત્યારે Vayro જાતે કનેક્ટ થઈ જશે.",
+ "Not enough storage on this device": "આ ડિવાઇસમાં પૂરતી જગ્યા નથી",
+ "Unlock hidden chats": "છુપાયેલી ચેટ ખોલો"
 };
 export const HI = {
  "Current PIN": "मौजूदा PIN",
@@ -991,4 +993,6 @@ export const HI = {
  "{a} removed {b}": "{a} ने {b} को हटाया",
  "Waiting for network…": "नेटवर्क का इंतज़ार…",
  "No internet connection. Vayro connects by itself when the network is back.": "इंटरनेट कनेक्शन नहीं है। नेटवर्क वापस आने पर Vayro अपने-आप कनेक्ट हो जाएगा।",
+ "Not enough storage on this device": "इस डिवाइस में पर्याप्त जगह नहीं है",
+ "Unlock hidden chats": "छिपी हुई चैट खोलें"
 };

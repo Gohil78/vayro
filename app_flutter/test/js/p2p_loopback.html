@@ -1,0 +1,51 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>p2p loopback</title>
+<script type="module">
+// Two js/p2p.js managers in one page, signalling through each other, real
+// RTCPeerConnection + DataChannel, receiver writes into OPFS. A big synthetic
+// file goes A → B, the DataChannel is killed at ~40 % and the transfer must
+// resume from the bytes on disk and finish with identical bytes.
+import { P2P } from '../../../js/p2p.js';
+const MB = 1024 * 1024;
+const size = Number(new URLSearchParams(location.search).get('mb') || 512) * MB + 777;
+const log = (...a) => { window.__log = (window.__log || '') + a.join(' ') + '\n'; };
+function fakeApp(id, peer) {
+  return { me: { id }, sb: null, chats: new Map([['c1', { peer_id: peer }]]), prefs: null, nameOf: () => peer, send: null, decrypt: null };
+}
+const A = fakeApp('A', 'B'), B = fakeApp('B', 'A');
+localStorage.clear();
+const pa = new P2P(A), pb = new P2P(B);
+pa.signal = (to, msg) => Promise.resolve().then(() => pb.onSignal({ ...msg, from: 'A' }));
+pb.signal = (to, msg) => Promise.resolve().then(() => pa.onSignal({ ...msg, from: 'B' }));
+pa.update = pb.update = () => {};
+pa.keep = pb.keep = () => {};
+let payload;
+A.send = async (chat, type, p) => { payload = p; setTimeout(() => pb.noteIncoming({ id: 'm1', chat_id: 'c1', sender_id: 'A' }, payload), 50); return 'm1'; };
+// deterministic content: every MB block stamped with its index
+const parts = [];
+for (let i = 0; i * MB < size; i++) { const n = Math.min(MB, size - i * MB); const u = new Uint8Array(n); for (let j = 0; j < n; j += 997) u[j] = (i * 7 + j) & 255; u[0] = i & 255; parts.push(u); }
+const file = new File(parts, 'big.bin', { type: 'application/octet-stream' });
+let killed = false, maxQ = 0;
+const t0 = performance.now();
+window.__done = new Promise((resolve) => {
+  const iv = setInterval(async () => {
+    const rb = [...pb.recs.values()][0];
+    const s = [...pa.sess.values()][0];
+    if (s?.dc) maxQ = Math.max(maxQ, s.dc.bufferedAmount);
+    if (rb && !killed && rb.done > size * 0.4) { killed = true; log('kill at', rb.done); [...pb.sess.values()][0]?.dc?.close(); }
+    if (rb?.status === 'done') {
+      clearInterval(iv);
+      const f = await (await (await navigator.storage.getDirectory()).getFileHandle('p2p-' + rb.id)).getFile();
+      let same = f.size === file.size;
+      for (let o = 0; same && o < size; o += 32 * MB) {
+        const [x, y] = await Promise.all([f.slice(o, o + MB).arrayBuffer(), file.slice(o, o + MB).arrayBuffer()]);
+        const a = new Uint8Array(x), b = new Uint8Array(y);
+        for (let k = 0; k < a.length; k++) if (a[k] !== b[k]) { same = false; break; }
+      }
+      resolve({ ok: same, size: f.size, killed, maxQ, secs: Math.round((performance.now() - t0) / 1000), log: window.__log });
+    }
+  }, 50);
+});
+pa.send('c1', 'B', file);
+</script>

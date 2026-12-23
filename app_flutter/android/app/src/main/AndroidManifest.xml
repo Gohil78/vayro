@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <!-- Voice and video calls (flutter_webrtc) -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
@@ -59,7 +61,9 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
-    </application>
+            <!-- Keeps a big phone-to-phone transfer running in the background -->
+        <service android:name=".TransferService" android:exported="false" android:foregroundServiceType="dataSync" />
+</application>
     <!-- Opening received files (open_filex) and links (url_launcher) -->
     <queries>
         <intent>

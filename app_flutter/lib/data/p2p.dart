@@ -14,12 +14,18 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_webrtc/flutter_webrtc.dart';
+import 'package:android_file_picker/android_file_picker.dart' show FilePickerAndroidOptions, AndroidSAFOptions, AndroidSAFGrant;
+import 'package:file_picker/file_picker.dart' show FilePicker, FileType;
+import 'package:flutter/services.dart' show MethodChannel, PlatformException;
 import 'package:material_ui/material_ui.dart' show ChangeNotifier, debugPrint;
 import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
 import '../config.dart';
+import '../i18n/i18n.dart';
+import 'byte_source.dart';
 import 'p2p_protocol.dart';
+import 'p2p_pump.dart';
 import 'vayro_app.dart';
 
 /// A picked file as a real path on this phone: its own path when the picker
@@ -35,6 +41,38 @@ Future<String> localFileOf(String? path, String name, Stream<Uint8List> Function
   return out.path;
 }
 
+/// A file picked without copying it (Android: its content:// uri; else a
+/// path): name, size and where to read it from. Big files are never copied
+/// into the cache first (a 1.5 GB copy looked like a stuck app).
+class PickedFile {
+  PickedFile(this.name, this.size, this.source);
+  final String name;
+  final int size;
+  final String source;
+  Future<Uint8List> readAll() => ByteSource.readAll(source, size);
+}
+
+const noCopyAndroid = FilePickerAndroidOptions(safOptions: AndroidSAFOptions(copyToCache: false, grant: AndroidSAFGrant.lifetime));
+
+Future<List<PickedFile>> pickFilesNoCopy({FileType type = FileType.any}) async {
+  final out = <PickedFile>[];
+  for (final f in await FilePicker.pickFiles(type: type, androidOptions: noCopyAndroid)) {
+    final src = f.path ?? f.uri.toString();
+    var size = f.lengthSync();
+    if (size == null || size < 0) size = ByteSource.isContent(src) ? (await ContentSource.stat(src))?.$1 : await f.length();
+    if (size == null || size < 0) continue;
+    out.add(PickedFile(f.name, size, src));
+  }
+  return out;
+}
+
+/// ENOSPC / quota: the disk is full.
+bool isNoSpace(Object e) {
+  if (e is FileSystemException && (e.osError?.errorCode == 28)) return true;
+  final m = '$e'.toLowerCase();
+  return m.contains('no space') || m.contains('quota');
+}
+
 class _Session {
   _Session(this.rec, this.role, this.pc);
   final P2pRecord rec;
@@ -44,15 +82,12 @@ class _Session {
   bool dead = false;
   bool answered = false;
   bool endSent = false;
-  bool pumping = false;
-  int sent = 0;
-  int acked = 0;
-  int written = 0;
-  int lastAck = 0;
-  RandomAccessFile? file;
+  SendPump? pump;
+  ByteSource? source;
+  RecvWriter? writer;
+  int get written => writer?.written ?? 0;
   Future<void> chain = Future.value();
-  Timer? connectTimer, dcTimer;
-  Completer<void>? ackWait;
+  Timer? connectTimer, dcTimer, watch;
   double speed = 0;
   int lastB = 0;
   DateTime lastT = DateTime.now();
@@ -79,7 +114,7 @@ class P2pManager extends ChangeNotifier {
         final list = jsonDecode(await f.readAsString()) as List;
         for (final j in list) {
           final r = P2pRecord.fromJson((j as Map).cast<String, dynamic>());
-          if (r.sending && !r.finished && (r.path == null || !File(r.path!).existsSync())) r.status = 'needfile';
+          if (r.sending && !r.finished && (r.path == null || (!ByteSource.isContent(r.path!) && !File(r.path!).existsSync()))) r.status = 'needfile';
           recs[r.id] = r;
         }
       }
@@ -122,6 +157,31 @@ class P2pManager extends ChangeNotifier {
     if (!force && now.difference(_notified).inMilliseconds < 250) return;
     _notified = now;
     notifyListeners();
+    _keep();
+  }
+
+  static const _keepCh = MethodChannel('vayro/keepalive');
+  bool _kept = false;
+  DateTime _keptAt = DateTime(2000);
+
+  /// Android foreground service (notification "Sending x · 40%") while a
+  /// transfer is live, so it keeps going in the background / screen off.
+  void _keep() {
+    final live = _sess.values.where((s) => !s.dead).toList();
+    if (live.isEmpty) {
+      if (_kept) {
+        _kept = false;
+        _keepCh.invokeMethod<void>('set', {'on': false}).catchError((Object _) {});
+      }
+      return;
+    }
+    final now = DateTime.now();
+    if (_kept && now.difference(_keptAt).inSeconds < 2) return;
+    _kept = true;
+    _keptAt = now;
+    final r = live.first.rec;
+    final pct = r.size > 0 ? (r.done * 100 ~/ r.size) : 0;
+    _keepCh.invokeMethod<void>('set', {'on': true, 'text': '${r.sending ? t('Sending') : t('Receiving')} ${r.name} · $pct%'}).catchError((Object _) {});
   }
 
   Future<void> _signal(String? to, Map<String, dynamic> msg) async {
@@ -234,7 +294,7 @@ class P2pManager extends ChangeNotifier {
           return _signal(rec.peer, P2pProto.simple(rec.status == 'done' ? 'alreadydone' : 'cancel', rec.id));
         }
         if (rec.paused) return _signal(rec.peer, P2pProto.simple('pause', rec.id));
-        if (rec.path == null || !File(rec.path!).existsSync()) {
+        if (rec.path == null || !await ByteSource.exists(rec.path!)) {
           rec.status = 'needfile';
           _update(force: true);
           _save();
@@ -285,9 +345,7 @@ class P2pManager extends ChangeNotifier {
   Future<_Session> _newSession(P2pRecord rec, String role) async {
     _dropId(rec.id);
     final pc = await createPeerConnection({'iceServers': VayroConfig.iceServers, 'sdpSemantics': 'unified-plan'});
-    final s = _Session(rec, role, pc)
-      ..sent = rec.done
-      ..acked = rec.done;
+    final s = _Session(rec, role, pc);
     _sess[rec.id] = s;
     rec.status = 'connecting';
     rec.note = null;
@@ -305,6 +363,13 @@ class P2pManager extends ChangeNotifier {
     };
     s.connectTimer = Timer(const Duration(seconds: 30), () {
       if (rec.status == 'connecting') _drop(s, 'timeout');
+    });
+    // Stall watchdog: an active transfer that stopped moving reconnects and
+    // resumes from the bytes already on the receiver's disk.
+    s.watch = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (s.dead || rec.status != 'active' || rec.paused) return;
+      final last = s.role == 'send' ? s.pump?.lastProgress : s.writer?.lastProgress;
+      if (last != null && p2pStalled(last)) _drop(s, 'stall');
     });
     return s;
   }
@@ -356,6 +421,14 @@ class P2pManager extends ChangeNotifier {
   // ------------------------------------------------ sender data path
   void _wireSender(_Session s) {
     final dc = s.dc!, rec = s.rec;
+    dc.bufferedAmountLowThreshold = P2pProto.low;
+    dc.onBufferedAmountLow = (_) => s.pump?.wake();
+    dc.onBufferedAmountChange = (amount, changed) {
+      final p = s.pump;
+      if (p == null) return;
+      if (changed < 0) p.lastProgress = DateTime.now(); // bytes left for the network
+      if (amount < P2pProto.high) p.wake();
+    };
     dc.onDataChannelState = (st) {
       if (st == RTCDataChannelState.RTCDataChannelClosed) _drop(s, 'closed');
     };
@@ -366,21 +439,24 @@ class P2pManager extends ChangeNotifier {
       switch (m['t']) {
         case 'start':
           s.connectTimer?.cancel();
-          s.sent = s.acked = P2pProto.clampOffset(m['offset'], rec.size);
-          rec.done = s.acked;
+          final path = rec.path;
+          if (path == null) return _drop(s, 'nofile');
+          s.source ??= ByteSource.open(path);
+          final p = s.pump ??= SendPump(source: s.source!, size: rec.size, channel: _DcChannel(dc));
+          p.start(P2pProto.clampOffset(m['offset'], rec.size));
+          rec.done = p.acked;
           rec.status = 'active';
-          s.lastB = s.acked;
+          s.lastB = p.acked;
           s.lastT = DateTime.now();
           _update(force: true);
           _pump(s);
         case 'ack':
-          s.acked = P2pProto.clampOffset(m['n'], rec.size);
-          rec.done = s.acked;
+          final p = s.pump;
+          if (p == null) return;
+          p.onAck(P2pProto.clampOffset(m['n'], rec.size));
+          rec.done = p.acked;
           _speed(s);
           _update();
-          final w = s.ackWait;
-          s.ackWait = null;
-          if (w != null && !w.isCompleted) w.complete();
         case 'done':
           rec.done = rec.size;
           rec.status = 'done';
@@ -393,52 +469,21 @@ class P2pManager extends ChangeNotifier {
   }
 
   Future<void> _pump(_Session s) async {
-    if (s.pumping) return;
-    final rec = s.rec;
-    final path = rec.path;
-    if (path == null) return _drop(s, 'nofile');
-    s.pumping = true;
-    RandomAccessFile? f;
+    final p = s.pump;
+    if (p == null || p.running) return;
     try {
-      f = await File(path).open();
-      final size = rec.size;
-      var buffered = 0;
-      var n = 0;
-      while (!s.dead && !rec.paused && s.dc?.state == RTCDataChannelState.RTCDataChannelOpen && s.sent < size) {
-        if (n++ % 16 == 0) buffered = await s.dc!.getBufferedAmount();
-        if (!P2pProto.canSend(sent: s.sent, acked: s.acked, size: size, buffered: buffered)) {
-          if (s.sent - s.acked >= P2pProto.window) {
-            final w = s.ackWait = Completer<void>();
-            await w.future.timeout(const Duration(seconds: 20), onTimeout: () {});
-          } else {
-            await Future<void>.delayed(const Duration(milliseconds: 40));
-            buffered = await s.dc!.getBufferedAmount();
-          }
-          continue;
-        }
-        final len = (size - s.sent) < P2pProto.chunk ? size - s.sent : P2pProto.chunk;
-        await f.setPosition(s.sent);
-        final buf = await f.read(len);
-        if (buf.isEmpty) throw const FileSystemException('file is shorter than expected');
-        if (s.dead || s.dc?.state != RTCDataChannelState.RTCDataChannelOpen) break;
-        await s.dc!.send(RTCDataChannelMessage.fromBinary(buf));
-        s.sent += buf.length;
-        buffered += buf.length;
-      }
-      if (!s.dead && s.sent >= size && !s.endSent && s.dc?.state == RTCDataChannelState.RTCDataChannelOpen) {
-        s.endSent = true;
-        await s.dc!.send(RTCDataChannelMessage(P2pProto.end(size)));
-      }
+      await p.run(paused: () => s.dead || s.rec.paused);
     } on FileSystemException catch (e) {
       debugPrint('p2p read: $e');
-      rec.status = 'needfile';
+      s.rec.status = 'needfile';
+      _drop(s, 'read');
+    } on PlatformException catch (e) {
+      debugPrint('p2p read (content): $e');
+      s.rec.status = 'needfile';
       _drop(s, 'read');
     } catch (e) {
       debugPrint('p2p pump: $e');
       _drop(s, 'pump');
-    } finally {
-      s.pumping = false;
-      await f?.close();
     }
   }
 
@@ -466,19 +511,19 @@ class P2pManager extends ChangeNotifier {
       opened = true;
       try {
         final path = rec.path = await _targetPath(rec);
-        final file = File(path);
-        final have = await file.exists() ? await file.length() : 0;
-        if (have > rec.size) throw const FileSystemException('local file is larger than expected');
-        s.file = await file.open(mode: FileMode.append);
-        s.written = s.lastAck = have;
-        rec.done = have;
-        s.lastB = have;
+        final w = s.writer = await RecvWriter.open(path, rec.size);
+        if (s.dead) {
+          await w.close();
+          return;
+        }
+        rec.done = w.have;
+        s.lastB = w.have;
         s.lastT = DateTime.now();
         s.connectTimer?.cancel();
         rec.status = 'active';
         _update(force: true);
         _save();
-        await dc.send(RTCDataChannelMessage(P2pProto.start(have)));
+        await dc.send(RTCDataChannelMessage(P2pProto.start(w.have)));
       } catch (e) {
         debugPrint('p2p open file: $e');
         rec.status = 'error';
@@ -494,28 +539,34 @@ class P2pManager extends ChangeNotifier {
     };
     if (dc.state == RTCDataChannelState.RTCDataChannelOpen) onOpen();
     dc.onMessage = (msg) {
+      final w = s.writer;
       if (!msg.isBinary) {
         final m = P2pProto.parseControl(msg.text);
-        if (m?['t'] == 'end') s.chain = s.chain.then((_) => _finishRecv(s));
+        if (m?['t'] == 'end') {
+          s.chain = s.chain.then((_) async {
+            await w?.idle;
+            await _finishRecv(s);
+          }).catchError((Object _) {});
+        }
         return;
       }
-      final Uint8List data = msg.binary;
-      s.chain = s.chain.then((_) async {
-        if (s.dead) return;
-        final f = s.file;
-        if (f == null) return;
-        await f.writeFrom(data);
-        s.written += data.length;
-        rec.done = s.written;
-        if (s.written - s.lastAck >= P2pProto.ackEvery) {
-          s.lastAck = s.written;
-          if (dc.state == RTCDataChannelState.RTCDataChannelOpen) await dc.send(RTCDataChannelMessage(P2pProto.ack(s.written)));
-          _speed(s);
-          _save();
-        }
+      if (w == null || s.dead) return;
+      s.chain = w.add(msg.binary, (n) {
+        if (dc.state == RTCDataChannelState.RTCDataChannelOpen) dc.send(RTCDataChannelMessage(P2pProto.ack(n))).catchError((Object _) {});
+        _speed(s);
+        _save();
+      }).then((_) {
+        rec.done = w.written;
         _update();
       }).catchError((Object e) {
         debugPrint('p2p write: $e');
+        if (isNoSpace(e)) {
+          // A full phone won't get better by reconnecting: stop and say so.
+          rec.status = 'error';
+          rec.note = t('Not enough storage on this device');
+          _drop(s, 'write', quiet: true);
+          return;
+        }
         rec.note = '$e';
         _drop(s, 'write');
       });
@@ -524,12 +575,12 @@ class P2pManager extends ChangeNotifier {
 
   Future<void> _finishRecv(_Session s) async {
     final rec = s.rec;
-    if (s.written < rec.size) return _drop(s, 'short');
+    final w = s.writer;
+    if (w == null || w.written < rec.size) return _drop(s, 'short');
+    s.writer = null;
     try {
-      await s.file?.flush();
-      await s.file?.close();
+      await w.close();
     } catch (_) {}
-    s.file = null;
     rec.status = 'done';
     rec.done = rec.size;
     rec.at = DateTime.now();
@@ -553,8 +604,11 @@ class P2pManager extends ChangeNotifier {
     if (why != 'done' && why != 'replaced' && why != 'bye') debugPrint('p2p drop ${s.role} $why');
     s.connectTimer?.cancel();
     s.dcTimer?.cancel();
-    final w = s.ackWait;
-    if (w != null && !w.isCompleted) w.complete();
+    s.watch?.cancel();
+    s.pump?.stop();
+    final src = s.source;
+    s.source = null;
+    if (src != null) unawaited(src.close().catchError((Object _) {}));
     if (_sess[s.rec.id] == s) _sess.remove(s.rec.id);
     final dc = s.dc;
     if (dc != null) {
@@ -564,13 +618,13 @@ class P2pManager extends ChangeNotifier {
     }
     s.pc.onConnectionState = null;
     s.pc.close().catchError((Object _) {});
-    final f = s.file;
-    if (f != null) {
-      s.chain.whenComplete(() => f.close().catchError((Object _) => f));
-      s.file = null;
+    final wr = s.writer;
+    if (wr != null) {
+      s.writer = null;
+      unawaited(wr.close().catchError((Object _) {}));
     }
     final rec = s.rec;
-    if (!rec.finished && rec.status != 'needfile') {
+    if (!rec.finished && rec.status != 'needfile' && rec.status != 'error') {
       rec.status = 'waiting';
       if (!quiet && !rec.paused) {
         Timer(const Duration(seconds: 4), () {
@@ -597,7 +651,7 @@ class P2pManager extends ChangeNotifier {
 
   void _speed(_Session s) {
     final now = DateTime.now();
-    final b = s.role == 'send' ? s.acked : s.written;
+    final b = s.role == 'send' ? (s.pump?.acked ?? 0) : s.written;
     final ms = now.difference(s.lastT).inMilliseconds;
     if (ms >= 1000) {
       final v = (b - s.lastB) / (ms / 1000);
@@ -648,4 +702,25 @@ class P2pManager extends ChangeNotifier {
     _ready(rec);
     return true;
   }
+}
+
+/// flutter_webrtc DataChannel as the pump's [ChunkChannel].
+class _DcChannel implements ChunkChannel {
+  _DcChannel(this.dc);
+  final RTCDataChannel dc;
+  @override
+  bool get isOpen => dc.state == RTCDataChannelState.RTCDataChannelOpen;
+  @override
+  Future<int> buffered() async {
+    try {
+      return await dc.getBufferedAmount();
+    } catch (_) {
+      return dc.bufferedAmount ?? 0;
+    }
+  }
+
+  @override
+  Future<void> sendBinary(Uint8List data) => dc.send(RTCDataChannelMessage.fromBinary(data));
+  @override
+  Future<void> sendText(String text) => dc.send(RTCDataChannelMessage(text));
 }
