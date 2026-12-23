@@ -1445,9 +1445,12 @@ class App {
     });
   }
 
-  unlockHidden(then) {
-    if (!this.prefs.lock) { return this.openHidden(); }
-    if (this.prefs.unlocked) { return then ? then() : this.openHidden(); }
+  /** Ask for the hidden-chats PIN / password. `always`: ask even when they
+   *  were unlocked a moment ago (opening one hidden chat asks every time,
+   *  from the list, a notification or search; like the app). */
+  unlockHidden(then, always = false) {
+    if (!this.prefs.lock) { return then ? then() : this.openHidden(); }
+    if (this.prefs.unlocked && !always) { return then ? then() : this.openHidden(); }
     const pin = this.prefs.lock.kind === 'pin';
     const inp = h('input', { class: 'field otp', type: 'password', inputmode: pin ? 'numeric' : 'text', autocomplete: 'off', placeholder: pin ? '••••' : t('Password'), 'aria-label': pin ? t('PIN') : t('Password') });
     const msg = h('p', { class: 'auth-msg', role: 'alert' });
@@ -1468,7 +1471,7 @@ class App {
     const list = [...this.chats.values()].filter((c) => this.prefs.isHidden(c.id)).sort((a, b) => new Date(b.last_message_at) - new Date(a.last_message_at));
     const s = sheet(h('div', { class: 'dialog' }, h('h3', null, icon('eyeOff', 18), ' ', t('Hidden chats')),
       list.length ? h('div', { class: 'list' }, list.map((c) => h('div', { class: 'list-item' },
-        h('button', { class: 'grow hid-open', type: 'button', onclick: () => { s.close(); this.openChat(c.id); } },
+        h('button', { class: 'grow hid-open', type: 'button', onclick: () => { s.close(); this.openChat(c.id, true, true); } },
           c.is_group ? h('div', { class: 'avatar group-av', style: { width: '42px', height: '42px' } }, icon('users', 20)) : avatar(this.chatName(c), this.avatarUrl(this.profiles.get(c.peer_id)), 42),
           h('div', { class: 'grow' }, h('b', null, this.chatName(c)), h('small', { class: 'muted block ellip' }, this.chatPreview(c))),
           c.unread ? h('span', { class: 'badge-count' }, c.unread) : null),
@@ -1481,7 +1484,7 @@ class App {
     const id = String(chat || '').replace(/^call:/, '');
     if (!id) return;
     if (id === OFFICIAL_ID) return this.openChat(OFFICIAL_ID);
-    if (this.prefs.isHidden(id)) return this.unlockHidden(() => this.openChat(id));
+    if (this.prefs.isHidden(id)) return this.unlockHidden(() => this.openChat(id, true, true), true);
     if (this.chats.has(id)) this.openChat(id);
   }
 
@@ -1546,10 +1549,12 @@ class App {
     grid.replaceChildren(...(tiles.length ? tiles : [h('p', { class: 'muted small' }, t('No media yet'))]));
   }
 
-  async openChat(chatId, push = true) {
+  async openChat(chatId, push = true, granted = false) {
     if (chatId === OFFICIAL_ID) return this.openOfficial(push);
     const c = this.chats.get(chatId); if (!c) return;
-    if (this.prefs.isHidden(chatId) && !this.prefs.unlocked && this.prefs.lock) return this.unlockHidden(() => this.openChat(chatId, push));
+    // A hidden chat asks for the PIN every time it opens (granted = just unlocked for it).
+    if (this.view?.chat.id === chatId && this.prefs.unlocked) granted = true; // already open: a refresh, not a new open
+    if (this.prefs.isHidden(chatId) && this.prefs.lock && !(granted && this.prefs.unlocked)) return this.unlockHidden(() => this.openChat(chatId, push, true), true);
     if (this.prefs.get(chatId).marked_unread) this.prefs.set(chatId, { marked_unread: false });
     this.view?.destroy();
     this.stopAudio();

@@ -1692,7 +1692,8 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
       chats.values.where((c) => prefOf(c.id).hidden).toList()..sort((a, b) => (b.lastMessageAt ?? DateTime(2000)).compareTo(a.lastMessageAt ?? DateTime(2000)));
 
   /// A hidden chat needs the PIN before it opens.
-  bool needsUnlock(String chatId) => prefOf(chatId).hidden && hiddenLock != null && !hiddenUnlocked;
+  bool needsUnlock(String chatId) => prefOf(chatId).hidden && (hiddenLock != null || _bioOnlyLock) && !hiddenUnlocked;
+  bool _bioOnlyLock = false;
 
   Future<void> setHiddenLock(String secret, String kind) async {
     final lock = await HiddenLock.create(secret, kind);
@@ -1705,6 +1706,14 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
 
   int _badTries = 0;
   DateTime _lockWait = DateTime(2000);
+
+  /// The phone's fingerprint / face check passed (see Biometric).
+  void unlockHiddenBiometric() {
+    if (hiddenLock == null) _bioOnlyLock = true;
+    hiddenUnlocked = true;
+    _badTries = 0;
+    notifyListeners();
+  }
 
   /// null when unlocked, else the message to show.
   Future<String?> unlockHidden(String secret) async {
