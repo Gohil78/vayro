@@ -493,6 +493,8 @@ export const GU = {
  "{a} left": "{a} નીકળી ગયા",
  "{a} made {b} an admin": "{a} એ {b} ને ઍડમિન બનાવ્યા",
  "{a} removed {b}": "{a} એ {b} ને કાઢ્યા",
+ "Waiting for network…": "નેટવર્કની રાહ જોઈ રહ્યા છીએ…",
+ "No internet connection. Vayro connects by itself when the network is back.": "ઇન્ટરનેટ કનેક્શન નથી. નેટવર્ક પાછું આવશે ત્યારે Vayro જાતે કનેક્ટ થઈ જશે.",
 };
 export const HI = {
  "Current PIN": "मौजूदा PIN",
@@ -987,4 +989,6 @@ export const HI = {
  "{a} left": "{a} ने ग्रुप छोड़ा",
  "{a} made {b} an admin": "{a} ने {b} को एडमिन बनाया",
  "{a} removed {b}": "{a} ने {b} को हटाया",
+ "Waiting for network…": "नेटवर्क का इंतज़ार…",
+ "No internet connection. Vayro connects by itself when the network is back.": "इंटरनेट कनेक्शन नहीं है। नेटवर्क वापस आने पर Vayro अपने-आप कनेक्ट हो जाएगा।",
 };

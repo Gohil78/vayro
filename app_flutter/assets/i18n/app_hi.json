@@ -129,5 +129,7 @@
  "{a} dismissed {b} as admin": "{a} ने {b} को एडमिन से हटाया",
  "{a} left": "{a} ने ग्रुप छोड़ा",
  "{a} made {b} an admin": "{a} ने {b} को एडमिन बनाया",
- "{a} removed {b}": "{a} ने {b} को हटाया"
+ "{a} removed {b}": "{a} ने {b} को हटाया",
+ "Waiting for network…": "नेटवर्क का इंतज़ार…",
+ "No internet connection. Vayro connects by itself when the network is back.": "इंटरनेट कनेक्शन नहीं है। नेटवर्क वापस आने पर Vayro अपने-आप कनेक्ट हो जाएगा।"
 }

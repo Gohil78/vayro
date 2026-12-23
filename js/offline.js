@@ -85,3 +85,24 @@ export function packChat(c) {
   return { id: c.id, is_group: c.is_group, title: c.title, last_message_at: c.last_message_at, unread: c.unread, peer_id: c.peer_id, member_count: c.member_count, last: strip(c.last), lastPayload: c.lastPayload ?? null, lastErr: c.lastErr ?? null, lastTick: c.lastTick ?? null };
 }
 export function unpackChat(j) { return j?.id ? { ...j, rc: new Map() } : null; }
+
+/** A message that arrived for a chat that is not open: add it to that chat's
+ *  cache (replacing an older copy with the same id), keep the newest MSGS_PER_CHAT. */
+export function addCachedMsg(uid, chatId, m) {
+  if (!uid || !chatId || !m?.row?.id) return Promise.resolve();
+  const name = 'msgs:' + chatId;
+  const k = slot(uid, name);
+  const run = (queue.get(k) || Promise.resolve()).then(async () => {
+    try {
+      const l = await cacheGet(uid, name);
+      const list = (Array.isArray(l) ? l : []).filter((j) => j?.r?.id && j.r.id !== m.row.id);
+      list.push(packMsg({ receipts: new Map(), reactions: new Map(), ...m }));
+      list.sort((a, b) => String(a.r.created_at).localeCompare(String(b.r.created_at)));
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await keyFor(uid), enc.encode(JSON.stringify(list.slice(-MSGS_PER_CHAT))));
+      await S.kvSet(k, { iv, data });
+    } catch (e) { console.warn('cache add', e); }
+  });
+  queue.set(k, run);
+  return run;
+}

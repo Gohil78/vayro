@@ -125,5 +125,5 @@ export async function wipeAll() {
   const db = await open();
   db.close(); dbp = null; total = null;
   await new Promise((res) => { const r = indexedDB.deleteDatabase(DB_NAME); r.onsuccess = r.onerror = r.onblocked = () => res(); });
-  try { const names = await caches.keys(); await Promise.all(names.filter((n) => n.startsWith('hush-media')).map((n) => caches.delete(n))); } catch {}
+  try { const names = await caches.keys(); await Promise.all(names.filter((n) => n.startsWith('hush-media') || n === 'hush-avatars').map((n) => caches.delete(n))); } catch {}
 }

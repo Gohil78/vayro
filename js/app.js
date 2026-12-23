@@ -443,7 +443,7 @@ class App {
       }
       const soft = isNetworkError(err) || isAuthError(err);
       await S.outboxPut({ id: item.id, chatId: item.chatId, at: item.at, row: item.row, path: item.path, data: item.uploaded ? null : item.data, uploaded: !!item.uploaded, failed: !soft, error: soft ? null : String(err.message || err) });
-      if (soft) view()?.markQueued(item.id);
+      if (soft) { view()?.markQueued(item.id); this.noteError(err); }
       else {
         view()?.markFailed(item.id);
         toast(/blocked/i.test(err.message || '') ? t('You can’t message this contact.') : t('Message not sent: {e}', { e: err.message || 'error' }));
@@ -466,12 +466,12 @@ class App {
   }
 
   async flushOutbox() {
-    if (!navigator.onLine || this.flushing) return;
+    if (this.netState === 'offline' || this.flushing) return;
     this.flushing = true;
     try {
       const items = await S.outboxAll();
       for (const it of items.sort((a, b) => a.at.localeCompare(b.at))) {
-        if (!navigator.onLine) break;
+        if (this.netState === 'offline') break;
         if (it.failed) continue;
         await this.deliver({ ...it });
       }
