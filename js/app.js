@@ -624,12 +624,27 @@ class App {
     const seen = () => this.sb.from('profiles').update({ last_seen: new Date().toISOString() }).eq('id', me).then(() => {}, () => {});
     this.onVis = () => {
       if (appHidden()) { ch.untrack().catch(() => {}); seen(); if (this.prefs) this.prefs.unlocked = false; if (this.view?.chat && this.prefs?.isHidden(this.view.chat.id)) this.closeChat(); }
-      else { this.sb.auth.startAutoRefresh?.(); track(); seen(); this.flushOutbox(); if (this.view) this.markRead(this.view.chat.id); }
+      else { this.sb.auth.startAutoRefresh?.(); this.freshenSession(); track(); seen(); this.flushOutbox(); if (this.view) this.markRead(this.view.chat.id); }
     };
     document.addEventListener('visibilitychange', this.onVis);
     this.offAppState = onAppState(() => this.onVis());
     this.intervals.push(setInterval(() => { if (!appHidden()) seen(); }, 120e3));
+    // Stay signed in: refresh before the 1 h token runs out (also on tab focus, see onVis).
+    this.intervals.push(setInterval(() => { if (!appHidden()) this.freshenSession(); }, 240e3));
     seen();
+  }
+
+  /** Refresh the session when the tab comes back (a phone that slept through
+   *  the token refresh): getSession() renews an expired token, and one that
+   *  expires within 6 min is renewed now. Network errors are ignored (the
+   *  session stays; supabase-js retries), only "Sign out" ends it. */
+  async freshenSession() {
+    try {
+      const { data: { session } } = await this.sb.auth.getSession();
+      if (session && session.expires_at && session.expires_at * 1000 - Date.now() < 6 * 60e3) await this.sb.auth.refreshSession();
+      const s2 = (await this.sb.auth.getSession()).data.session;
+      if (s2) this.sb.realtime?.setAuth?.(s2.access_token);
+    } catch (e) { /* offline: try again on the next focus / tick */ }
   }
 
   // ---------------------------------------------------------------- Vayro Official (broadcasts)

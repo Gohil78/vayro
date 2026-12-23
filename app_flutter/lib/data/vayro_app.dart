@@ -197,19 +197,49 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
       if (s.event == AuthChangeEvent.signedIn && s.session != null && me?.id != s.session!.user.id) {
         start();
       } else if (s.event == AuthChangeEvent.signedOut) {
-        _teardown();
-        stage = AppStage.signedOut;
-        notifyListeners();
+        if (SecureSessionStorage.explicitSignOut) {
+          _teardown();
+          stage = AppStage.signedOut;
+          notifyListeners();
+        } else {
+          // gotrue dropped the session by itself (expired, refresh failed):
+          // try the stored refresh token before showing the sign-in screen.
+          unawaited(_recoverSession());
+        }
       }
     });
-    try {
-      await SessionSync.ensureFresh(sb.auth);
-    } catch (_) {}
-    if (sb.auth.currentSession != null) {
+    final r = await SessionSync.restore(sb.auth);
+    if (r == RestoreResult.ok || r == RestoreResult.offline) {
       await start();
     } else {
       stage = AppStage.signedOut;
       notifyListeners();
+    }
+  }
+
+  bool _recovering = false;
+
+  /// Stay signed in until "Sign out": after an unasked-for signedOut event,
+  /// refresh with the stored token; with no network keep the stored session
+  /// (the app works offline and refreshes later). Only a refused refresh
+  /// token shows the sign-in screen.
+  Future<void> _recoverSession() async {
+    if (_recovering) return;
+    _recovering = true;
+    try {
+      final r = await SessionSync.restore(sb.auth);
+      if (r == RestoreResult.ok || r == RestoreResult.offline) {
+        final s = sb.auth.currentSession;
+        if (s != null) sb.realtime.setAuth(s.accessToken);
+        if (r == RestoreResult.offline) _setOnline(false);
+        if (me == null || me!.id != s?.user.id) await start();
+        return;
+      }
+      _teardown();
+      stage = AppStage.signedOut;
+      notifyListeners();
+    } finally {
+      _recovering = false;
     }
   }
 
@@ -238,7 +268,8 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
         prof = await sb.from('profiles').select().eq('id', uid).maybeSingle();
       } catch (e) {
         // No network: open with what this phone saved last time.
-        if (isNetworkError(e) && await _startOffline()) return;
+        // (or a server that is down while the stored token can't be refreshed)
+        if ((isNetworkError(e) || '$e'.contains('JWT expired')) && await _startOffline()) return;
         rethrow;
       }
       profile = Profile(prof ?? {'id': uid});
@@ -392,7 +423,8 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
     _startPresence();
     unawaited(calls.init().catchError((Object e) => debugPrint('calls: $e')));
     unawaited(p2p.init().catchError((Object e) => debugPrint('p2p: $e')));
-    _refreshTimer = Timer.periodic(const Duration(seconds: 60), (_) => _keepSessionFresh());
+    // Every 4 min while open: refresh well before the 1 h token runs out.
+    _refreshTimer = Timer.periodic(const Duration(minutes: 4), (_) => _keepSessionFresh());
     stage = AppStage.ready;
     notifyListeners();
     if (offlineKey != null) {
@@ -655,7 +687,7 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> _keepSessionFresh() async {
     if (!resumed) return;
     try {
-      final s = await SessionSync.ensureFresh(sb.auth);
+      final s = await SessionSync.ensureFresh(sb.auth, margin: const Duration(minutes: 6));
       if (s != null) sb.realtime.setAuth(s.accessToken);
     } catch (_) {}
   }
@@ -739,9 +771,12 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> signOut() async {
     await offline?.wipe();
     await Notifier.unregisterPush(sb);
+    SecureSessionStorage.explicitSignOut = true;
     try {
       await sb.auth.signOut();
     } catch (_) {}
+    await SecureStore.delete(SecureSessionStorage.key);
+    SecureSessionStorage.explicitSignOut = false;
     _teardown();
     stage = AppStage.signedOut;
     notifyListeners();
@@ -1967,9 +2002,12 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
     await offline?.wipe();
     await SecureStore.delete('vayro.cachekey.$id');
     await AvatarCache.clear();
+    SecureSessionStorage.explicitSignOut = true;
     try {
       await sb.auth.signOut(scope: SignOutScope.local);
     } catch (_) {}
+    await SecureStore.delete(SecureSessionStorage.key);
+    SecureSessionStorage.explicitSignOut = false;
     _teardown();
     stage = AppStage.signedOut;
     notifyListeners();
