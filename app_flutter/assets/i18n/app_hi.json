@@ -137,5 +137,8 @@
  "Use fingerprint": "फिंगरप्रिंट इस्तेमाल करें",
  "Sending": "भेजा जा रहा है",
  "Receiving": "मिल रहा है",
- "Admin panel": "एडमिन पैनल"
+ "Admin panel": "एडमिन पैनल",
+ "Sending… {p}": "भेजा जा रहा है… {p}",
+ "Status not sent. Tap to retry.": "स्टेटस नहीं गया। फिर कोशिश के लिए टैप करें।",
+ "Discard": "हटा दें"
 }

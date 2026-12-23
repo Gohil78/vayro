@@ -6,6 +6,16 @@ current app version (from `app_flutter/pubspec.yaml`) into the GitHub release `l
 and the app shows it under "What's new" when it offers the update.
 Keep the heading format `## X.Y.Z` (the date after it is optional).
 
+## 1.0.10 — 2026-12-23
+
+- Sign in with an email code: tap "Email code", type the code from your email, done — no password needed (same as the website).
+- Status videos play inside the status viewer; hold to pause, swipe left or right for the next or previous status.
+- Photo and video statuses post in the background with a progress ring on My status; if it fails, tap Retry.
+- Website: status uploads in the background with Retry, swipe in the status viewer.
+- Ready for private accounts (comes in the next version once the server update runs).
+
+ગુજરાતી: ઇમેઇલ કોડથી સાઇન ઇન; સ્ટેટસ વિડિયો વ્યૂઅરમાં ચાલે છે; ફોટો/વિડિયો સ્ટેટસ પાછળથી અપલોડ થાય છે અને નિષ્ફળ જાય તો ફરી પ્રયાસ કરો.
+
 ## 1.0.9 — 2026-12-23
 
 - You stay signed in until you tap Sign out, even after days offline; the app refreshes your session by itself.

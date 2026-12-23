@@ -55,6 +55,52 @@ export class StatusStore {
     this.loadedAt = 0;
     this.listeners = new Set();
     this.reload = debounce(() => this.load(true), 400);
+    this.uploads = [];       // photo / video statuses uploading in the background
+  }
+
+  // ---------------------------------------------------------------- background uploads
+  /** Posts a picked photo / video in the background and returns at once;
+   *  My status shows a progress ring + percent, a failure stays for Retry. */
+  postInBackground(file, caption = '') {
+    const u = { id: uuid(), kind: kindOf(file), file, caption, progress: 0, state: 'running', error: null };
+    this.uploads.push(u);
+    this.changed();
+    this.runUpload(u);
+    return u;
+  }
+
+  async runUpload(u) {
+    const prog = (p) => { u.progress = p; this.paintUploads(); };
+    let err;
+    try {
+      if (u.file.size > MAX_STATUS_BYTES) err = t('Status files can be up to 50 MB');
+      else if (u.kind === 'image') {
+        const c = await compressImage(u.file);
+        err = await this.postMedia('image', c.blob, { mime: c.blob.type || u.file.type || 'image/jpeg', ...(c.w ? { w: c.w } : {}), ...(c.h ? { h: c.h } : {}), ...(c.th ? { th: c.th } : {}) }, u.caption, prog);
+      } else {
+        const v = await videoInfo(u.file);
+        err = await this.postMedia('video', u.file, { mime: u.file.type || 'video/mp4', ...(v.w ? { w: v.w } : {}), ...(v.h ? { h: v.h } : {}), ...(v.th ? { th: v.th } : {}), ...(v.dur ? { dur: v.dur } : {}) }, u.caption, prog);
+      }
+    } catch (e) { err = String(e.message || e); }
+    if (!this.uploads.includes(u)) return; // discarded meanwhile
+    if (err) { u.state = 'failed'; u.error = err; } else this.uploads = this.uploads.filter((x) => x !== u);
+    this.changed();
+  }
+
+  uploadSummary() { return uploadSummary(this.uploads); }
+
+  retryUploads() {
+    for (const u of this.uploads) if (u.state === 'failed') { u.state = 'running'; u.progress = 0; u.error = null; this.runUpload(u); }
+    this.changed();
+  }
+
+  discardFailedUploads() { this.uploads = this.uploads.filter((u) => u.state !== 'failed'); this.changed(); }
+
+  /** Progress ticks repaint only the ring and the percent (no list re-render). */
+  paintUploads() {
+    const s = this.uploadSummary();
+    for (const el of document.querySelectorAll('[data-st-up]')) el.style.setProperty('--p', String(s.progress));
+    for (const el of document.querySelectorAll('.st-up-pct')) el.textContent = t('Sending… {p}', { p: percentText(s.progress) });
   }
 
   onChange(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
@@ -102,7 +148,7 @@ export class StatusStore {
   /** Back online: rejoin realtime and allow a fresh load. */
   reset() {
     if (this.ch) { try { this.app.sb.removeChannel(this.ch); } catch {} this.app.subs = this.app.subs.filter((c) => c !== this.ch); }
-    this.ch = null; this.loading = false; this.loadedAt = 0;
+    this.ch = null; this.loading = false; this.loadedAt = 0; this.uploads = [];
   }
 
   async load(force = false) {
@@ -272,6 +318,23 @@ export class StatusStore {
 // ------------------------------------------------------------------ UI
 
 /** Ring around an avatar: one arc per status, green = not seen, grey = seen. */
+/** Overall progress (0..1) of the running uploads and how many failed. */
+export function uploadSummary(list) {
+  const run = list.filter((u) => u.state === 'running'), failed = list.filter((u) => u.state === 'failed').length;
+  const progress = run.length ? run.reduce((a, u) => a + Math.min(1, Math.max(0, u.progress || 0)), 0) / run.length : 0;
+  return { progress, running: run.length, failed };
+}
+export const percentText = (p) => Math.floor(Math.min(1, Math.max(0, p)) * 100) + '%';
+
+/** My photo inside a green progress ring (red with ! when it failed). */
+function upRing(child, s, size = 52) {
+  const failed = !s.running && s.failed > 0;
+  const el = h('span', { class: 'st-ring st-up' + (failed ? ' failed' : ''), dataset: { stUp: '1' }, style: { width: size + 'px', height: size + 'px' } },
+    child, failed ? h('span', { class: 'st-plus st-bang' }, '!') : null);
+  el.style.setProperty('--p', String(failed ? 1 : s.progress));
+  return el;
+}
+
 function ring(seen, child, size = 52) {
   const n = seen.length, r = size / 2 - 1.6, c = size / 2;
   const gap = n > 1 ? 0.12 : 0, sweep = (2 * Math.PI - gap * n) / n;
@@ -321,15 +384,31 @@ export function statusSection(app) {
   const me = app.profile || {}, mine = st.mine, groups = st.groups();
   const recent = groups.filter((g) => !g.allSeen), viewed = groups.filter((g) => g.allSeen);
   const myAv = avatar(app.myName(), app.avatarUrl(me), 44);
+  const up = st.uploadSummary();
+  const failedOnly = !up.running && up.failed > 0;
+  const onMine = () => {
+    if (failedOnly) {
+      const err = st.uploads.find((u) => u.state === 'failed')?.error;
+      const s = sheet(h('div', { class: 'dialog' }, h('h3', null, t('Status not sent. Tap to retry.')), err ? h('p', { class: 'muted' }, err) : null,
+        h('div', { class: 'row-end' },
+          h('button', { class: 'btn ghost', onclick: () => { s.close(); st.discardFailedUploads(); } }, t('Discard')),
+          h('button', { class: 'btn primary', onclick: () => { s.close(); st.retryUploads(); } }, t('Retry')))));
+      return;
+    }
+    if (mine.length) openViewer(app, mine, 0); else addStatus(app);
+  };
+  const mineSub = up.running ? h('small', { class: 'muted block st-up-pct' }, t('Sending… {p}', { p: percentText(up.progress) }))
+    : failedOnly ? h('small', { class: 'block st-up-err' }, t('Status not sent. Tap to retry.'))
+      : h('small', { class: 'muted block' }, mine.length ? fmtListTime(mine[mine.length - 1].createdAt) : t('Tap to add status update'));
   const row = (g) => h('button', { class: 'st-row', type: 'button', onclick: () => openViewer(app, g.items, g.start) },
     ring(g.items.map((s) => s.seen), avatar(app.nameOf(g.uid), app.avatarUrl(app.profiles.get(g.uid)), 44)),
     h('div', { class: 'grow' }, h('b', null, app.nameOf(g.uid)), h('small', { class: 'muted block' }, fmtListTime(g.latest))));
   return h('div', { class: 'tab-sec st-sec' },
     h('h3', { class: 'sec-h' }, t('Status')),
     h('div', { class: 'st-row st-mine' },
-      h('button', { class: 'st-mine-main', type: 'button', onclick: () => (mine.length ? openViewer(app, mine, 0) : addStatus(app)) },
-        mine.length ? ring(mine.map(() => true), myAv) : h('span', { class: 'st-ring st-add' }, myAv, h('span', { class: 'st-plus' }, icon('plus', 14))),
-        h('div', { class: 'grow' }, h('b', null, t('My status')), h('small', { class: 'muted block' }, mine.length ? fmtListTime(mine[mine.length - 1].createdAt) : t('Tap to add status update')))),
+      h('button', { class: 'st-mine-main', type: 'button', onclick: onMine },
+        up.running || up.failed ? upRing(myAv, up) : mine.length ? ring(mine.map(() => true), myAv) : h('span', { class: 'st-ring st-add' }, myAv, h('span', { class: 'st-plus' }, icon('plus', 14))),
+        h('div', { class: 'grow' }, h('b', null, t('My status')), mineSub)),
       iconBtn('camera', t('Photo or video'), () => addStatus(app, 'media')),
       iconBtn('edit', t('Text'), () => addStatus(app, 'text'))),
     recent.length ? h('h4', { class: 'st-h' }, t('Recent updates')) : null,
@@ -410,27 +489,12 @@ function mediaEditor(app, file) {
   const url = URL.createObjectURL(file);
   el.onclose = () => setTimeout(() => URL.revokeObjectURL(url), 400);
   const cap = h('input', { class: 'st-cap-in', placeholder: t('Add a caption…'), maxlength: 700, 'aria-label': t('Add a caption…') });
-  const bar = h('div', { class: 'st-progress', hidden: true }, h('i'));
-  let busy = false;
   const send = h('button', { class: 'st-send inline', type: 'button', 'aria-label': t('Send') }, icon('send', 22));
-  send.onclick = async () => {
-    if (busy) return; busy = true; bar.hidden = false;
-    const prog = (p) => { bar.firstChild.style.width = Math.round(p * 100) + '%'; };
-    let err;
-    try {
-      if (kind === 'image') {
-        const c = await compressImage(file);
-        err = await app.status.postMedia('image', c.blob, { mime: c.blob.type || file.type || 'image/jpeg', ...(c.w ? { w: c.w } : {}), ...(c.h ? { h: c.h } : {}), ...(c.th ? { th: c.th } : {}) }, cap.value.trim(), prog);
-      } else {
-        const v = await videoInfo(file);
-        err = await app.status.postMedia('video', file, { mime: file.type || 'video/mp4', ...(v.w ? { w: v.w } : {}), ...(v.h ? { h: v.h } : {}), ...(v.th ? { th: v.th } : {}), ...(v.dur ? { dur: v.dur } : {}) }, cap.value.trim(), prog);
-      }
-    } catch (e) { err = String(e.message || e); }
-    busy = false; bar.hidden = true;
-    if (err) toast(err); else { haptic(10); close(); }
-  };
+  // Posting runs in the background (ring + percent on My status); chats stay usable.
+  send.onclick = () => { app.status.postInBackground(file, cap.value.trim()); haptic(10); close(); };
+  cap.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); send.click(); } });
   el.append(
-    h('div', { class: 'st-top' }, iconBtn('x', t('Close'), close)), bar,
+    h('div', { class: 'st-top' }, iconBtn('x', t('Close'), close)),
     h('div', { class: 'st-center' }, kind === 'image' ? h('img', { src: url, alt: '' }) : h('video', { src: url, controls: true, playsinline: true })),
     h('div', { class: 'st-cap' }, cap, send));
 }
@@ -542,6 +606,8 @@ export function openViewer(app, items, start = 0) {
     const d = down; down = null;
     if (e.clientY - d.y > 80) return close();
     pause(false);
+    const dx = e.clientX - d.x;
+    if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(e.clientY - d.y)) return dx < 0 ? next() : prev(); // swipe
     if (Date.now() - d.at > 250 || Math.abs(e.clientX - d.x) > 20) return; // hold or drag: just resume
     if (e.clientX < el.clientWidth / 3) prev(); else next();
   });
