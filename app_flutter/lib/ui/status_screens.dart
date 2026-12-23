@@ -9,9 +9,11 @@ import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:provider/provider.dart';
+import 'package:video_player/video_player.dart';
 
 import '../data/media_prep.dart';
 import '../data/status_store.dart';
+import '../data/status_uploads.dart';
 import '../data/vayro_app.dart';
 import '../i18n/i18n.dart';
 import '../util/format.dart';
@@ -35,6 +37,66 @@ class StatusRing extends StatelessWidget {
         painter: _RingPainter(seen, context.vc.muted.withValues(alpha: .5)),
         child: Padding(padding: const EdgeInsets.all(4), child: SizedBox(width: size - 8, height: size - 8, child: child)),
       );
+}
+
+/// My status while a photo / video uploads in the background: a green
+/// progress ring around my photo (red when it failed).
+class UploadRing extends StatelessWidget {
+  const UploadRing({super.key, required this.progress, required this.failed, required this.child, this.size = 52});
+  final double? progress;
+  final bool failed;
+  final Widget child;
+  final double size;
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        width: size,
+        height: size,
+        child: Stack(alignment: Alignment.center, children: [
+          SizedBox(
+            width: size,
+            height: size,
+            child: CircularProgressIndicator(
+              key: const ValueKey('upload-ring'),
+              value: failed ? 1 : (progress != null && progress! > 0 ? progress : null),
+              strokeWidth: 2.6,
+              color: failed ? context.vc.danger : const Color(0xFF25D366),
+              backgroundColor: context.vc.muted.withValues(alpha: .25),
+            ),
+          ),
+          SizedBox(width: size - 8, height: size - 8, child: child),
+          if (failed)
+            Positioned(
+              right: 0,
+              bottom: 0,
+              child: Container(
+                width: 20,
+                height: 20,
+                decoration: BoxDecoration(color: context.vc.danger, shape: BoxShape.circle, border: Border.all(color: Theme.of(context).scaffoldBackgroundColor, width: 2)),
+                child: const Icon(Icons.priority_high_rounded, size: 13, color: Colors.white),
+              ),
+            ),
+        ]),
+      );
+}
+
+/// Failed background uploads: Retry or Discard.
+Future<void> failedUploadSheet(BuildContext context, StatusUploadQueue q) async {
+  final failed = q.items.where((u) => u.state == UploadState.failed).toList();
+  if (failed.isEmpty) return;
+  final err = failed.first.error;
+  final a = await actionSheet<String>(context, [
+    SheetAction('retry', Icons.refresh_rounded, t('Retry')),
+    SheetAction('discard', Icons.delete_outline_rounded, t('Discard')),
+  ], header: err == null ? null : t(err));
+  if (a == 'retry') {
+    for (final u in failed) {
+      q.retry(u);
+    }
+  } else if (a == 'discard') {
+    for (final u in failed) {
+      q.discard(u);
+    }
+  }
 }
 
 class _RingPainter extends CustomPainter {
@@ -80,10 +142,11 @@ class _StatusSectionState extends State<StatusSection> {
   Widget build(BuildContext context) {
     final app = context.read<VayroApp>();
     return ListenableBuilder(
-      listenable: app.status,
+      listenable: Listenable.merge([app.status, app.status.uploads]),
       builder: (context, _) {
         final st = app.status;
         final vc = context.vc;
+        final up = uploadSummary(st.uploads.items);
         if (!st.available) {
           return Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
@@ -105,10 +168,13 @@ class _StatusSectionState extends State<StatusSection> {
           Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 4), child: Text(t('Status'), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 20))),
           ListTile(
             leading: Stack(clipBehavior: Clip.none, children: [
-              mine.isEmpty
-                  ? Padding(padding: const EdgeInsets.all(4), child: Avatar(name: p?.name ?? '', url: app.avatarUrl(p), id: p?.id, size: 44))
-                  : StatusRing(seen: [for (final _ in mine) true], child: Avatar(name: p?.name ?? '', url: app.avatarUrl(p), id: p?.id, size: 44)),
-              if (mine.isEmpty)
+              if (up.running > 0 || up.failed > 0)
+                UploadRing(progress: up.running > 0 ? up.progress : null, failed: up.running == 0, child: Avatar(name: p?.name ?? '', url: app.avatarUrl(p), id: p?.id, size: 44))
+              else if (mine.isEmpty)
+                Padding(padding: const EdgeInsets.all(4), child: Avatar(name: p?.name ?? '', url: app.avatarUrl(p), id: p?.id, size: 44))
+              else
+                StatusRing(seen: [for (final _ in mine) true], child: Avatar(name: p?.name ?? '', url: app.avatarUrl(p), id: p?.id, size: 44)),
+              if (mine.isEmpty && up.running == 0 && up.failed == 0)
                 Positioned(
                   right: 0,
                   bottom: 0,
@@ -121,8 +187,16 @@ class _StatusSectionState extends State<StatusSection> {
                 ),
             ]),
             title: Text(t('My status'), style: const TextStyle(fontWeight: FontWeight.w600)),
-            subtitle: Text(mine.isEmpty ? t('Tap to add status update') : fmtListTime(mine.last.createdAt), style: TextStyle(color: vc.muted, fontSize: 13)),
-            onTap: () => mine.isEmpty ? addStatus(context) : openStatusViewer(context, mine, start: 0),
+            subtitle: up.running > 0
+                ? Text(t('Sending… {p}', {'p': percentText(up.progress)}), key: const ValueKey('status-upload'), style: TextStyle(color: vc.muted, fontSize: 13))
+                : up.failed > 0
+                    ? Text(t('Status not sent. Tap to retry.'), key: const ValueKey('status-upload'), style: TextStyle(color: vc.danger, fontSize: 13))
+                    : Text(mine.isEmpty ? t('Tap to add status update') : fmtListTime(mine.last.createdAt), style: TextStyle(color: vc.muted, fontSize: 13)),
+            onTap: () => up.failed > 0 && up.running == 0
+                ? failedUploadSheet(context, st.uploads)
+                : mine.isEmpty
+                    ? addStatus(context)
+                    : openStatusViewer(context, mine, start: 0),
             trailing: Row(mainAxisSize: MainAxisSize.min, children: [
               IconButton(tooltip: t('Photo or video'), icon: const Icon(Icons.photo_camera_outlined), onPressed: () => addStatus(context, kind: 'media')),
               IconButton(tooltip: t('Text'), icon: const Icon(Icons.edit_outlined), onPressed: () => addStatus(context, kind: 'text')),
@@ -252,60 +326,61 @@ class MediaStatusScreen extends StatefulWidget {
 
 class _MediaStatusScreenState extends State<MediaStatusScreen> {
   final _caption = TextEditingController();
-  double? _progress;
+  VideoPlayerController? _vp;
 
   bool get _video => mimeOf(widget.file.name).startsWith('video/');
 
   @override
+  void initState() {
+    super.initState();
+    if (_video) {
+      final c = VideoPlayerController.file(File(widget.file.path));
+      _vp = c;
+      c.initialize().then((_) {
+        if (!mounted) return;
+        c
+          ..setLooping(true)
+          ..play();
+        setState(() {});
+      }).catchError((_) {});
+    }
+  }
+
+  @override
   void dispose() {
     _caption.dispose();
+    _vp?.dispose();
     super.dispose();
   }
 
-  Future<void> _post() async {
-    if (_progress != null) return;
-    setState(() => _progress = 0);
-    final app = context.read<VayroApp>();
-    String? err;
-    try {
-      final bytes = await widget.file.readAsBytes();
-      if (bytes.length > 50 * 1024 * 1024) {
-        err = t('Status files can be up to 50 MB');
-      } else if (_video) {
-        err = await app.status.postMedia('video', bytes, {'mime': mimeOf(widget.file.name)}, caption: _caption.text.trim(), onProgress: (p) {
-          if (mounted) setState(() => _progress = p);
-        });
-      } else {
-        final p = await prepareImage(bytes, mimeOf(widget.file.name));
-        err = await app.status.postMedia('image', p.bytes, {'mime': p.mime, if (p.w > 0) 'w': p.w, if (p.h > 0) 'h': p.h, if (p.th != null) 'th': p.th}, caption: _caption.text.trim(), onProgress: (v) {
-          if (mounted) setState(() => _progress = v);
-        });
-      }
-    } catch (e) {
-      err = '$e';
-    }
+  /// Posts in the background and closes at once (My status shows the ring).
+  Future<void> _send() async {
+    final f = File(widget.file.path);
+    final size = await f.length().catchError((_) => 0);
     if (!mounted) return;
-    setState(() => _progress = null);
-    if (err != null) {
-      toast(context, err);
-    } else {
-      Navigator.pop(context);
+    if (size > maxStatusBytes) {
+      toast(context, t('Status files can be up to 50 MB'));
+      return;
     }
+    context.read<VayroApp>().status.postInBackground(widget.file.path, caption: _caption.text.trim(), name: widget.file.name);
+    Navigator.pop(context);
   }
 
   @override
   Widget build(BuildContext context) => Scaffold(
         backgroundColor: Colors.black,
-        appBar: AppBar(backgroundColor: Colors.black, foregroundColor: Colors.white, bottom: _progress == null ? null : PreferredSize(preferredSize: const Size.fromHeight(3), child: LinearProgressIndicator(value: _progress! > 0 ? _progress : null, minHeight: 3))),
+        appBar: AppBar(backgroundColor: Colors.black, foregroundColor: Colors.white),
         body: Column(children: [
           Expanded(
             child: Center(
               child: _video
-                  ? Column(mainAxisSize: MainAxisSize.min, children: [
-                      const Icon(Icons.movie_outlined, color: Colors.white, size: 72),
-                      const SizedBox(height: 8),
-                      Text(widget.file.name, style: const TextStyle(color: Colors.white70)),
-                    ])
+                  ? (_vp?.value.isInitialized ?? false)
+                      ? AspectRatio(aspectRatio: _vp!.value.aspectRatio, child: VideoPlayer(_vp!))
+                      : Column(mainAxisSize: MainAxisSize.min, children: [
+                          const Icon(Icons.movie_outlined, color: Colors.white, size: 72),
+                          const SizedBox(height: 8),
+                          Text(widget.file.name, style: const TextStyle(color: Colors.white70)),
+                        ])
                   : Image.file(File(widget.file.path), fit: BoxFit.contain),
             ),
           ),
@@ -329,7 +404,7 @@ class _MediaStatusScreenState extends State<MediaStatusScreen> {
                   ),
                 ),
                 const SizedBox(width: 8),
-                FloatingActionButton.small(backgroundColor: const Color(0xFF25D366), foregroundColor: Colors.white, onPressed: _post, child: const Icon(Icons.send_rounded)),
+                FloatingActionButton.small(backgroundColor: const Color(0xFF25D366), foregroundColor: Colors.white, onPressed: _send, child: const Icon(Icons.send_rounded)),
               ]),
             ),
           ),
@@ -360,8 +435,73 @@ class _StatusViewerState extends State<StatusViewer> with SingleTickerProviderSt
   String? _file;
   double? _dl;
   String? _err;
+  VideoPlayerController? _vp;
+  bool _vpFailed = false;
+  bool _held = false;
 
   StatusItem get _s => widget.items[_i];
+
+  /// Share of the current item shown (bars at the top).
+  double get _shown {
+    final v = _vp;
+    if (_s.kind == 'video') {
+      if (v == null || !v.value.isInitialized) return _vpFailed && _file != null ? 1 : 0;
+      final d = v.value.duration.inMilliseconds;
+      return d <= 0 ? 0 : (v.value.position.inMilliseconds / d).clamp(0.0, 1.0);
+    }
+    return _anim.value;
+  }
+
+  void _pause() {
+    _anim.stop();
+    _vp?.pause();
+  }
+
+  void _resume() {
+    if (_held || !mounted) return;
+    if (_s.kind == 'video') {
+      if (_vp?.value.isInitialized ?? false) _vp!.play();
+    } else {
+      _anim.forward();
+    }
+  }
+
+  void _onVideo() {
+    final v = _vp;
+    if (v == null || !mounted) return;
+    final val = v.value;
+    if (val.isInitialized && !val.isPlaying && !_held && val.duration > Duration.zero && val.position >= val.duration - const Duration(milliseconds: 150)) {
+      v.removeListener(_onVideo);
+      _next();
+      return;
+    }
+    setState(() {});
+  }
+
+  Future<void> _startVideo(String path) async {
+    final c = VideoPlayerController.file(File(path));
+    _vp = c;
+    _vpFailed = false;
+    try {
+      await c.initialize();
+      if (!mounted || _vp != c) return;
+      c.addListener(_onVideo);
+      if (!_held) await c.play();
+    } catch (_) {
+      if (_vp == c) _vpFailed = true; // fall back to the Play button (opens in the phone's player)
+    }
+    if (mounted) setState(() {});
+  }
+
+  void _dropVideo() {
+    final v = _vp;
+    _vp = null;
+    _vpFailed = false;
+    if (v != null) {
+      v.removeListener(_onVideo);
+      v.dispose();
+    }
+  }
 
   @override
   void initState() {
@@ -375,12 +515,14 @@ class _StatusViewerState extends State<StatusViewer> with SingleTickerProviderSt
   @override
   void dispose() {
     _anim.dispose();
+    _dropVideo();
     super.dispose();
   }
 
   Future<void> _show() async {
     final app = context.read<VayroApp>();
     final s = _s;
+    _dropVideo();
     _file = null;
     _err = null;
     _anim.stop();
@@ -399,10 +541,14 @@ class _StatusViewerState extends State<StatusViewer> with SingleTickerProviderSt
       }
       if (!mounted || s != _s) return;
       setState(() => _dl = null);
+      if (s.kind == 'video' && _file != null) {
+        await _startVideo(_file!);
+        return;
+      }
     } else {
       setState(() {});
     }
-    if (s.kind != 'video') _anim.forward();
+    if (s.kind != 'video' && !_held) _anim.forward();
   }
 
   void _next() {
@@ -418,6 +564,8 @@ class _StatusViewerState extends State<StatusViewer> with SingleTickerProviderSt
     if (_i > 0) {
       setState(() => _i--);
       _show();
+    } else if (_vp != null) {
+      _vp!.seekTo(Duration.zero);
     } else {
       _anim.value = 0;
       _anim.forward();
@@ -426,7 +574,7 @@ class _StatusViewerState extends State<StatusViewer> with SingleTickerProviderSt
 
   Future<void> _seenBy() async {
     final app = context.read<VayroApp>();
-    _anim.stop();
+    _pause();
     final views = _s.views.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
     await showModalBottomSheet<void>(
       context: context,
@@ -443,14 +591,14 @@ class _StatusViewerState extends State<StatusViewer> with SingleTickerProviderSt
         ]),
       ),
     );
-    if (mounted && _s.kind != 'video') _anim.forward();
+    _resume();
   }
 
   Future<void> _delete() async {
-    _anim.stop();
+    _pause();
     final ok = await confirm(context, title: t('Delete this status update?'), text: t('It will be deleted for everyone who received it.'), ok: t('Delete'), danger: true);
     if (!ok || !mounted) {
-      if (mounted) _anim.forward();
+      _resume();
       return;
     }
     final err = await context.read<VayroApp>().status.delete(_s);
@@ -480,6 +628,10 @@ class _StatusViewerState extends State<StatusViewer> with SingleTickerProviderSt
       body = Text(_err!, style: const TextStyle(color: Colors.white70));
     } else if (_file == null) {
       body = SizedBox(width: 48, height: 48, child: CircularProgressIndicator(value: (_dl ?? 0) > 0 ? _dl : null, color: Colors.white));
+    } else if (s.kind == 'video' && (_vp?.value.isInitialized ?? false)) {
+      body = AspectRatio(key: const ValueKey('status-video'), aspectRatio: _vp!.value.aspectRatio, child: VideoPlayer(_vp!));
+    } else if (s.kind == 'video' && !_vpFailed) {
+      body = const SizedBox(width: 48, height: 48, child: CircularProgressIndicator(color: Colors.white));
     } else if (s.kind == 'video') {
       body = IconButton(
         iconSize: 84,
@@ -496,9 +648,21 @@ class _StatusViewerState extends State<StatusViewer> with SingleTickerProviderSt
       body: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTapUp: (d) => d.globalPosition.dx < MediaQuery.sizeOf(context).width / 3 ? _prev() : _next(),
-        onLongPressStart: (_) => _anim.stop(),
+        onLongPressStart: (_) {
+          _held = true;
+          _pause();
+        },
         onLongPressEnd: (_) {
-          if (s.kind != 'video') _anim.forward();
+          _held = false;
+          _resume();
+        },
+        onHorizontalDragEnd: (d) {
+          final v = d.primaryVelocity ?? 0;
+          if (v < -250) {
+            _next();
+          } else if (v > 250) {
+            _prev();
+          }
         },
         onVerticalDragEnd: (d) {
           if ((d.primaryVelocity ?? 0) > 300) Navigator.of(context).maybePop();
@@ -519,7 +683,7 @@ class _StatusViewerState extends State<StatusViewer> with SingleTickerProviderSt
                         height: 2.6,
                         margin: const EdgeInsets.symmetric(horizontal: 2),
                         child: LinearProgressIndicator(
-                          value: k < _i ? 1 : (k == _i ? (s.kind == 'video' && _file != null ? 1 : _anim.value) : 0),
+                          value: k < _i ? 1 : (k == _i ? _shown : 0),
                           backgroundColor: Colors.white30,
                           color: Colors.white,
                           minHeight: 2.6,

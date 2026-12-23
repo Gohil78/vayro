@@ -10,6 +10,7 @@
 // Photos / videos are encrypted files in the private "status" bucket.
 // Contacts who get a new device key after the post can't open it (lock).
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart' show ChangeNotifier, debugPrint;
@@ -18,13 +19,18 @@ import 'package:uuid/uuid.dart';
 
 import '../crypto/e2e.dart' as e2e;
 import '../util/format.dart';
+import 'media_prep.dart';
 import 'media_store.dart';
+import 'status_uploads.dart';
 import 'vayro_app.dart';
 
 /// Background colours offered for text statuses (same list on the website).
 const statusColors = ['#128C7E', '#25D366', '#34B7F1', '#7E57C2', '#EC407A', '#FF7043', '#5C6BC0', '#26A69A', '#8D6E63', '#455A64'];
 
 const statusLife = Duration(hours: 24);
+
+/// Biggest photo / video for a status (same as the website).
+const maxStatusBytes = 50 * 1024 * 1024;
 
 /// Is a status still visible?
 bool statusAlive(DateTime? expiresAt, DateTime now) => expiresAt != null && expiresAt.isAfter(now);
@@ -111,6 +117,28 @@ class StatusStore extends ChangeNotifier {
   RealtimeChannel? _ch;
   DateTime _loadedAt = DateTime(2000);
 
+  /// Photo / video statuses being uploaded in the background (My status ring).
+  late final StatusUploadQueue uploads = StatusUploadQueue(_upload);
+
+  /// Posts a picked photo / video in the background and returns at once.
+  StatusUpload postInBackground(String path, {String caption = '', String? name}) {
+    final n = name ?? path.split(Platform.pathSeparator).last;
+    final kind = mimeOf(n).startsWith('video/') ? 'video' : 'image';
+    return uploads.add(StatusUpload(id: const Uuid().v4(), kind: kind, path: path, caption: caption, name: n));
+  }
+
+  Future<String?> _upload(StatusUpload u, void Function(double) onProgress) async {
+    final f = File(u.path);
+    if (!await f.exists()) return 'This file is no longer on this device';
+    if (await f.length() > maxStatusBytes) return 'Status files can be up to 50 MB';
+    final bytes = await f.readAsBytes();
+    if (u.kind == 'video') {
+      return postMedia('video', bytes, {'mime': mimeOf(u.name)}, caption: u.caption, onProgress: onProgress);
+    }
+    final p = await prepareImage(bytes, mimeOf(u.name));
+    return postMedia('image', p.bytes, {'mime': p.mime, if (p.w > 0) 'w': p.w, if (p.h > 0) 'h': p.h, if (p.th != null) 'th': p.th}, caption: u.caption, onProgress: onProgress);
+  }
+
   static bool _missing(Object e) {
     final s = e.toString().toLowerCase();
     return s.contains('42p01') || s.contains('pgrst205') || s.contains('pgrst202') || (s.contains('statuses') && (s.contains('does not exist') || s.contains('could not find')));
@@ -124,6 +152,9 @@ class StatusStore extends ChangeNotifier {
     others = {};
     loaded = false;
     available = true;
+    for (final u in [...uploads.items]) {
+      uploads.discard(u);
+    }
   }
 
   List<StatusGroup> get groups => orderGroups(others.values);

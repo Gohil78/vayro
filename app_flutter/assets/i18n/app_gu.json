@@ -137,5 +137,8 @@
  "Use fingerprint": "ફિંગરપ્રિન્ટ વાપરો",
  "Sending": "મોકલી રહ્યું છે",
  "Receiving": "મેળવી રહ્યું છે",
- "Admin panel": "એડમિન પેનલ"
+ "Admin panel": "એડમિન પેનલ",
+ "Sending… {p}": "મોકલી રહ્યા છીએ… {p}",
+ "Status not sent. Tap to retry.": "સ્ટેટસ ન ગયું. ફરી પ્રયાસ માટે ટૅપ કરો.",
+ "Discard": "કાઢી નાખો"
 }
