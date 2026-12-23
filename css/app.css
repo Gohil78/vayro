@@ -749,7 +749,11 @@ button.st-row:hover, .st-mine-main:hover { background: var(--glass-2); }
 .st-ring { position: relative; flex: none; display: grid; place-items: center; width: 52px; height: 52px; }
 .st-ring > svg { position: absolute; inset: 0; }
 .st-ring > .avatar { position: relative; }
-.st-add .st-plus { position: absolute; right: 0; bottom: 0; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; background: #25D366; color: #fff; border: 2px solid var(--bg); }
+.st-up::before { content: ''; position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(#25D366 calc(var(--p, 0) * 1turn), var(--st-seen) 0); -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.6px)); mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.6px)); transition: background .2s; }
+.st-up.failed::before { background: #e5484d; }
+.st-up .st-plus.st-bang { background: #e5484d; font: 700 12px/1 system-ui; }
+.st-up-err { color: #e5484d; }
+.st-add .st-plus, .st-up .st-plus { position: absolute; right: 0; bottom: 0; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; background: #25D366; color: #fff; border: 2px solid var(--bg); }
 .st-sheet { padding: 4px 4px 12px; min-width: min(420px, 92vw); }
 .st-over { position: fixed; inset: 0; z-index: 45; color: #fff; background: #000; opacity: 0; transition: opacity .18s; display: flex; flex-direction: column; overflow: hidden; outline: none; }
 .st-over.open { opacity: 1; }

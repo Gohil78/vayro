@@ -1,6 +1,9 @@
 // Translations (Gujarati, Hindi). Keys are the English strings used with t().
 // To add a string: wrap it in t('…') in the code, then add it here (missing ones fall back to English).
 export const GU = {
+ "Sending… {p}": "મોકલી રહ્યા છીએ… {p}",
+ "Status not sent. Tap to retry.": "સ્ટેટસ ન ગયું. ફરી પ્રયાસ માટે ટૅપ કરો.",
+ "Discard": "કાઢી નાખો",
  "Current PIN": "હાલનો PIN",
  "Current password": "હાલનો પાસવર્ડ",
  "Enter your current PIN or password first.": "પહેલાં તમારો હાલનો PIN કે પાસવર્ડ લખો.",
@@ -499,6 +502,9 @@ export const GU = {
  "Unlock hidden chats": "છુપાયેલી ચેટ ખોલો"
 };
 export const HI = {
+ "Sending… {p}": "भेजा जा रहा है… {p}",
+ "Status not sent. Tap to retry.": "स्टेटस नहीं गया। फिर कोशिश के लिए टैप करें।",
+ "Discard": "हटा दें",
  "Current PIN": "मौजूदा PIN",
  "Current password": "मौजूदा पासवर्ड",
  "Enter your current PIN or password first.": "पहले अपना मौजूदा PIN या पासवर्ड डालें.",
