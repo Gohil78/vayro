@@ -6,6 +6,16 @@ current app version (from `app_flutter/pubspec.yaml`) into the GitHub release `l
 and the app shows it under "What's new" when it offers the update.
 Keep the heading format `## X.Y.Z` (the date after it is optional).
 
+## 1.0.14 — 2026-12-24
+
+- Fix: installing Vayro for the first time from the download page could fail with "App not installed as package appears to be invalid". The APK is now signed with every Android signature scheme (v1, v2 and v3, same key as before, so updates keep working) and uses the classic compressed layout every installer accepts.
+- The download is much smaller (phones only: no emulator build inside).
+- The app checks that an update download is complete before opening the installer.
+- Download page: shows the version and size, links straight to the file, and explains what to do if Android refuses an old or half-finished download.
+- Website: opening the download page no longer replaces the offline copy of the app.
+
+ગુજરાતી: વેબસાઇટ પરથી પહેલી વાર ઇન્સ્ટોલ કરતાં "package appears to be invalid" આવતું હતું તે સુધાર્યું, અને APK હવે ઘણી નાની છે.
+
 ## 1.0.13 — 2026-12-24
 
 - Admin panel: cleaner spacing in the Announce and "Also from YG" forms, stats tiles and dialogs; dialogs scroll when the keyboard is open.

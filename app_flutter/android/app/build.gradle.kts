@@ -49,6 +49,18 @@ android {
         // Set from CI with --build-number / --build-name (see flutter-android.yml).
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        // Phones only (1.0.14): drop the x86 64-bit build (emulators / Chromebooks), which made
+        // vayro.apk ~40 MB bigger. 32-bit armeabi-v7a stays for older phones.
+        ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
+    }
+
+    // Native libraries compressed inside the APK (extractNativeLibs=true), the
+    // classic layout every Android installer and file manager handles. The
+    // uncompressed/page-aligned layout (extractNativeLibs=false) made the APK
+    // ~115 MB and is a known cause of "App not installed as package appears to
+    // be invalid" when the APK is opened from a browser download / file manager.
+    packaging {
+        jniLibs { useLegacyPackaging = true }
     }
 
     signingConfigs {
@@ -58,6 +70,11 @@ android {
                 storePassword = System.getenv("KEYSTORE_PASSWORD")
                 keyAlias = System.getenv("KEY_ALIAS")
                 keyPassword = System.getenv("KEY_PASSWORD")
+                // v1 (JAR) + v2 + v3, same key as before: some installers and
+                // file managers still check the v1 signature on a fresh install.
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
             }
         } else if (ciStoreFile != null) {
             create("release") {
@@ -65,6 +82,11 @@ android {
                 storePassword = ciSigningProps.getProperty("storePassword")
                 keyAlias = ciSigningProps.getProperty("keyAlias")
                 keyPassword = ciSigningProps.getProperty("keyPassword")
+                // v1 (JAR) + v2 + v3, same key as before: some installers and
+                // file managers still check the v1 signature on a fresh install.
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
             }
         }
     }

@@ -1,6 +1,6 @@
 // Vayro service worker: offline app shell + CDN module cache.
 // Bump VERSION when you change files so phones pick up the update.
-const VERSION = 'hush-v3.9.0'; // 1.0.13: admin forms spacing, delete announcements
+const VERSION = 'hush-v3.10.0'; // 1.0.14: download page fix, only / is cached as the offline index.html
 const SHELL = [
   './', './index.html', './privacy.html', './manifest.webmanifest', './config.js',
   './css/app.css',
@@ -62,7 +62,8 @@ self.addEventListener('fetch', (e) => {
   if (req.mode === 'navigate' || url.pathname.endsWith('/config.js')) {
     e.respondWith(fetch(req).then((res) => {
       const copy = res.clone();
-      caches.open(VERSION).then((c) => c.put(req.mode === 'navigate' && !/(privacy|admin)\.html$/.test(url.pathname) ? './index.html' : req, copy));
+      // Only the app page itself becomes the offline index.html (download.html, privacy.html, admin.html are cached as themselves).
+      caches.open(VERSION).then((c) => c.put(req.mode === 'navigate' && /(\/|\/index\.html)$/.test(url.pathname) ? './index.html' : req, copy));
       return res;
     }).catch(async () => (await caches.match(req)) || (await caches.match('./index.html'))));
     return;
