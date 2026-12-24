@@ -76,6 +76,7 @@ class ChatController extends ChangeNotifier {
     await _loadCached();
     await _loadInitial();
     unawaited(_checkKeyChange());
+    if (!_alive) return; // closed while loading: start no timer that outlives the screen
     unawaited(app.markRead(chat.id));
     _poll = Timer.periodic(const Duration(seconds: 3), (_) {
       _pollTick++;

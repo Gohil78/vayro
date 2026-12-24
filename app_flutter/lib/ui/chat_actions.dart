@@ -137,6 +137,7 @@ Future<void> reportFlow(BuildContext context, String other, String? chatId) asyn
   final ok = await showDialog<bool>(
     context: context,
     builder: (c) => AlertDialog(
+      scrollable: true,
       title: Text(t('Report {name}?', {'name': name})),
       content: Column(mainAxisSize: MainAxisSize.min, children: [
         Text(t('The Vayro team gets the name and your reason. Your messages stay encrypted and are not sent.')),

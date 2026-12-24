@@ -6,6 +6,15 @@ current app version (from `app_flutter/pubspec.yaml`) into the GitHub release `l
 and the app shows it under "What's new" when it offers the update.
 Keep the heading format `## X.Y.Z` (the date after it is optional).
 
+## 1.0.13 — 2026-12-24
+
+- Admin panel: cleaner spacing in the Announce and "Also from YG" forms, stats tiles and dialogs; dialogs scroll when the keyboard is open.
+- Admins can delete an announcement (app and website); it disappears from everyone's Vayro Official chat.
+- Profile setup: fixed a tight gap between the fields.
+- Fix: a chat closed while it was still loading no longer keeps checking for messages in the background.
+
+ગુજરાતી: એડમિન પેનલમાં સારી જગ્યા, અને જાહેરાત (announcement) હવે ડિલીટ કરી શકાય છે.
+
 ## 1.0.12 — 2026-12-23
 
 - New WhatsApp look in dark and light: WhatsApp greens, chat wallpaper colour, green and white message bubbles, grey-blue fields.

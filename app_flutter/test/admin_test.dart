@@ -30,8 +30,21 @@ class _FakeApi extends AdminApi {
       ];
   @override
   Future<List<Map<String, dynamic>>> broadcasts() async => [
-        {'title': 'Hi', 'body': 'Hello all', 'audience': 'all', 'created_at': '2026-12-22T10:00:00Z'},
+        for (final b in bcs) b,
       ];
+  final bcs = <Map<String, dynamic>>[
+    {'id': 'b1', 'title': 'Hi', 'body': 'Hello all', 'audience': 'all', 'created_at': '2026-12-22T10:00:00Z'},
+    {'id': 'b2', 'title': 'Old news', 'body': 'Second', 'audience': 'selected', 'created_at': '2026-12-22T10:00:00Z'},
+  ];
+  Object? deleteError;
+  @override
+  Future<bool> deleteBroadcast(String id) async {
+    if (deleteError != null) throw deleteError!;
+    calls.add('del $id');
+    final before = bcs.length;
+    bcs.removeWhere((b) => b['id'] == id);
+    return bcs.length < before;
+  }
   @override
   Future<List<Map<String, dynamic>>> ygApps() async => [
         {'id': 'a', 'name': 'PDF', 'url': 'https://e.com', 'icon': 'pdf', 'sort': 1, 'enabled': true},
@@ -51,7 +64,58 @@ void main() {
     expect(validHttpUrl('https://a.b'), isTrue);
     expect(validHttpUrl('ftp://a.b'), isFalse);
     expect(AdminUser({'id': 'x', 'email': 'e@x'}).label, 'e@x');
+    expect(auditLine({'action': 'delete_broadcast', 'details': {'title': 'T'}}), ('Deleted announcement', '', '“T”'));
+    expect(broadcastDeleteError(const PostgrestException(message: 'Could not find the function public.admin_delete_broadcast(p_id) in the schema cache', code: 'PGRST202')), contains(announcementDeleteSql));
+    expect(broadcastDeleteError(const PostgrestException(message: 'Only admins can delete announcements', code: '42501')), contains('only admins'));
+    expect(broadcastDeleteError(const PostgrestException(message: 'boom', code: 'XX000')), 'Delete failed: boom');
   });
+
+  for (final theme in [vayroLight, vayroDark]) {
+    testWidgets('admin deletes an announcement after confirming (${theme.brightness.name})', (tester) async {
+      tester.view.physicalSize = const Size(412 * 2.6, 860 * 2.6);
+      tester.view.devicePixelRatio = 2.6;
+      addTearDown(tester.view.reset);
+      final api = _FakeApi();
+      await tester.pumpWidget(MaterialApp(theme: theme, home: AdminPanel(api: api, myId: 'me')));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(find.text('Old news'), 200, scrollable: find.byType(Scrollable).first);
+      await tester.pumpAndSettle();
+      final del = find.byTooltip('Delete announcement');
+      expect(del, findsNWidgets(2));
+      // Cancel keeps it
+      await tester.ensureVisible(del.first);
+      await tester.pumpAndSettle();
+      await tester.tap(del.first);
+      await tester.pumpAndSettle();
+      expect(find.text('Delete announcement?'), findsOneWidget);
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+      await tester.pumpAndSettle();
+      expect(api.calls, isNot(contains('del b1')));
+      expect(find.text('Hello all'), findsOneWidget);
+      // Delete removes it
+      await tester.tap(del.first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, 'Delete'));
+      await tester.pumpAndSettle();
+      expect(api.calls, contains('del b1'));
+      expect(find.text('Hello all'), findsNothing);
+      expect(find.byTooltip('Delete announcement'), findsOneWidget);
+      expect(find.text('Announcement deleted'), findsOneWidget);
+      // Server without the SQL: clear error, item stays
+      api.deleteError = const PostgrestException(message: 'Could not find the function public.admin_delete_broadcast(p_id) in the schema cache', code: 'PGRST202');
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Delete announcement'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, 'Delete'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('2026-12-23-announcement-delete.sql'), findsOneWidget);
+      expect(find.text('Second'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pumpAndSettle();
+    });
+  }
 
   for (final theme in [vayroLight, vayroDark]) {
     testWidgets('admin panel draws, blocks and announces (${theme.brightness.name})', (tester) async {
@@ -81,14 +145,14 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byType(Checkbox).at(1));
       await tester.pumpAndSettle();
-      expect(find.text('Selected users (1)'), findsOneWidget);
-      await tester.ensureVisible(find.text('Selected users (1)'));
+      expect(find.text('Selected (1)'), findsOneWidget);
+      await tester.ensureVisible(find.text('Selected (1)'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Selected users (1)'));
+      await tester.tap(find.text('Selected (1)'));
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.widgetWithText(TextField, 'Title (e.g. New feature)'));
-      await tester.enterText(find.widgetWithText(TextField, 'Title (e.g. New feature)'), 'News');
-      await tester.enterText(find.widgetWithText(TextField, 'Message to users (plain text, max 1000 characters)'), 'Body');
+      await tester.ensureVisible(find.widgetWithText(TextField, 'Title'));
+      await tester.enterText(find.widgetWithText(TextField, 'Title'), 'News');
+      await tester.enterText(find.widgetWithText(TextField, 'Message'), 'Body');
       await tester.ensureVisible(find.widgetWithText(FilledButton, 'Send'));
       await tester.tap(find.widgetWithText(FilledButton, 'Send'));
       await tester.pumpAndSettle();

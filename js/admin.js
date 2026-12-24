@@ -9,6 +9,7 @@
 import { CONFIG } from '../config.js';
 import { getClient, configured } from './supa.js';
 import { h, icon, toast, confirmDialog, fmtFull, fmtLastSeen, avatar, debounce } from './util.js';
+import { broadcastDeleteError } from './announce.js';
 
 const root = document.getElementById('admin');
 // Icon names the Android app knows for "Also from YG" (used when there is no logo).
@@ -26,7 +27,7 @@ const NO_READ_NOTE = `Admins can't read anyone's chats. Messages, photos, voice 
 const NO_READ_NOTE_GU = 'એડમિન કોઈના મેસેજ વાંચી શકતા નથી. બધું ફોનમાં જ એન્ક્રિપ્ટ થાય છે.';
 
 const ACTIONS = {
-  block: 'Blocked', unblock: 'Unblocked', delete_user: 'Deleted account', broadcast: 'Sent announcement',
+  block: 'Blocked', unblock: 'Unblocked', delete_user: 'Deleted account', broadcast: 'Sent announcement', delete_broadcast: 'Deleted announcement',
   auth_ban: 'Banned login', auth_unban: 'Unbanned login',
 };
 
@@ -244,18 +245,31 @@ class Admin {
     this.auditEl.replaceChildren(...data.map((r) => {
       const d = r.details || {};
       const who = d.username ? '@' + d.username : r.target_user ? r.target_user.slice(0, 8) : '';
-      const extra = r.action === 'broadcast' ? `“${d.title}” → ${d.audience === 'all' ? 'all' : d.recipients + ' user(s)'}` : d.reason ? 'Reason: ' + d.reason : d.error ? 'Error: ' + d.error : '';
+      const extra = r.action === 'broadcast' ? `“${d.title}” → ${d.audience === 'all' ? 'all' : d.recipients + ' user(s)'}` : r.action === 'delete_broadcast' ? `“${d.title}”` : d.reason ? 'Reason: ' + d.reason : d.error ? 'Error: ' + d.error : '';
       return h('div', { class: 'audit-row' }, h('b', null, ACTIONS[r.action] || r.action), h('span', null, who, extra ? h('small', { class: 'muted block' }, extra) : null),
         h('time', null, fmtFull(r.created_at) + (r.admin_id === this.me.id ? ' · by you' : '')));
     }));
   }
 
   async loadBroadcasts() {
-    const { data, error } = await this.sb.from('broadcasts').select('id,title,body,audience,created_at').order('created_at', { ascending: false }).limit(5);
+    const { data, error } = await this.sb.from('broadcasts').select('id,title,body,audience,created_at').order('created_at', { ascending: false }).limit(20);
     if (error) { this.bcListEl.replaceChildren(h('p', { class: 'muted small' }, error.message)); return; }
     if (!data?.length) { this.bcListEl.replaceChildren(h('p', { class: 'muted small' }, 'None yet.')); return; }
-    this.bcListEl.replaceChildren(...data.map((b) => h('div', { class: 'audit-row' }, h('b', null, b.title), h('span', null, h('small', { class: 'muted' }, b.audience === 'all' ? 'All users' : 'Selected')),
-      h('span', { style: { gridColumn: '1 / -1' } }, b.body.length > 140 ? b.body.slice(0, 137) + '…' : b.body), h('time', null, fmtFull(b.created_at)))));
+    this.bcListEl.replaceChildren(...data.map((b) => h('div', { class: 'audit-row bc-row', dataset: { id: b.id } },
+      h('b', { class: 'bc-title' }, b.title),
+      h('button', { class: 'icon-btn bc-del', type: 'button', title: 'Delete announcement', 'aria-label': 'Delete announcement', onclick: () => this.deleteBroadcast(b) }, icon('trash', 18)),
+      h('span', { class: 'bc-body' }, b.body.length > 140 ? b.body.slice(0, 137) + '…' : b.body),
+      h('time', null, (b.audience === 'all' ? 'All users' : 'Selected') + ' · ' + fmtFull(b.created_at)))));
+  }
+
+  async deleteBroadcast(b) {
+    const ok = await confirmDialog({ title: 'Delete announcement?', text: `“${b.title}” is removed from the ${CONFIG.APP_NAME} Official chat of every user it was sent to. Push notifications that already arrived can’t be taken back.`, ok: 'Delete', danger: true });
+    if (!ok) return;
+    const { data, error } = await this.sb.rpc('admin_delete_broadcast', { p_id: String(b.id) });
+    if (error) return toast(broadcastDeleteError(error), 6000);
+    this.bcListEl.querySelector(`[data-id="${CSS.escape(String(b.id))}"]`)?.remove();
+    toast(data === false ? 'Already deleted' : 'Announcement deleted');
+    this.loadBroadcasts(); this.loadStats(); this.loadAudit();
   }
   // ------------------------------------------------------------ "Also from YG"
   // The round app links at the bottom of the You tab in the Android app.

@@ -110,6 +110,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
           TextField(controller: _user, autocorrect: false, decoration: InputDecoration(labelText: t('Username'), prefixText: '@')),
           const SizedBox(height: 12),
           TextField(controller: _name, maxLength: 40, decoration: InputDecoration(labelText: t('Name'))),
+          const SizedBox(height: 12),
           TextField(controller: _about, maxLength: 140, decoration: InputDecoration(labelText: t('About'))),
           if (needConsent)
             CheckboxListTile(

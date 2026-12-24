@@ -15,6 +15,10 @@ import '../util/format.dart';
 import 'theme.dart';
 import 'widgets/common.dart';
 
+/// Space between fields, buttons and rows in the admin forms (no two
+/// widgets may touch or sit on top of each other).
+const _gap = SizedBox(height: 12);
+
 const _noReadNote =
     'Admins can’t read anyone’s chats. Messages, photos, voice notes, files and calls are end-to-end encrypted on people’s phones — the server only stores locked (encrypted) data, so this panel shows accounts, counts and times, never content.';
 const _noReadNoteGu = 'એડમિન કોઈના મેસેજ વાંચી શકતા નથી. બધું ફોનમાં જ એન્ક્રિપ્ટ થાય છે.';
@@ -185,10 +189,13 @@ class _AdminScreenState extends State<AdminPanel> {
         context: context,
         builder: (d) => AlertDialog(
           title: Text('Block ${u.label}?'),
+          scrollable: true,
           content: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               const Text('They will see a "blocked" screen and cannot send or receive messages. Their push devices are removed. You can unblock later. Reason (shown to them, optional):'),
+              _gap,
               TextField(
                 controller: c,
                 decoration: const InputDecoration(hintText: 'e.g. spam', labelText: 'Reason'),
@@ -229,10 +236,13 @@ class _AdminScreenState extends State<AdminPanel> {
       builder: (d) => StatefulBuilder(
         builder: (d, set) => AlertDialog(
           title: Text('Delete ${u.label}?'),
+          scrollable: true,
           content: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               const Text('This permanently deletes the account, their profile, every message they sent, their files and empty chats. It cannot be undone. Type DELETE to confirm.'),
+              _gap,
               TextField(
                 controller: c,
                 onChanged: (_) => set(() {}),
@@ -294,6 +304,29 @@ class _AdminScreenState extends State<AdminPanel> {
     _loadBcs();
   }
 
+  Future<void> _deleteBc(Map<String, dynamic> b) async {
+    final ok = await confirm(
+      context,
+      title: 'Delete announcement?',
+      text: '“${b['title']}” is removed from the Vayro Official chat of every user it was sent to. Push notifications that already arrived can’t be taken back.',
+      ok: 'Delete',
+      danger: true,
+    );
+    if (!ok || !mounted) return;
+    try {
+      await api.deleteBroadcast('${b['id']}');
+      if (mounted) {
+        setState(() => _bcs = [for (final x in _bcs ?? const <Map<String, dynamic>>[]) if ('${x['id']}' != '${b['id']}') x]);
+        toast(context, 'Announcement deleted');
+      }
+    } catch (e) {
+      if (mounted) toast(context, broadcastDeleteError(e));
+    }
+    _loadBcs();
+    _loadStats();
+    _loadAudit();
+  }
+
   Future<void> _ygAdd() async {
     final n = _ygName.text.trim(), u = _ygUrl.text.trim(), lg = _ygLogo.text.trim();
     if (n.isEmpty || !validHttpUrl(u)) return toast(context, 'Write a name and a full https:// link');
@@ -317,13 +350,16 @@ class _AdminScreenState extends State<AdminPanel> {
       context: context,
       builder: (d) => AlertDialog(
         title: const Text('Edit app'),
+        scrollable: true,
         content: Column(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             TextField(
               controller: n,
               decoration: const InputDecoration(labelText: 'App name'),
             ),
+            _gap,
             TextField(
               controller: u,
               decoration: const InputDecoration(labelText: 'Link (https://…)'),
@@ -401,10 +437,10 @@ class _AdminScreenState extends State<AdminPanel> {
             ),
             if (note != null)
               Padding(
-                padding: const EdgeInsets.only(top: 4),
+                padding: const EdgeInsets.only(top: 6),
                 child: Text(note, style: TextStyle(color: vc.muted, fontSize: 13)),
               ),
-            const SizedBox(height: 8),
+            _gap,
             ...children,
           ],
         ),
@@ -425,7 +461,7 @@ class _AdminScreenState extends State<AdminPanel> {
       crossAxisCount: 2,
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
-      childAspectRatio: 2.6,
+      mainAxisExtent: 76,
       padding: const EdgeInsets.symmetric(horizontal: 12),
       mainAxisSpacing: 8,
       crossAxisSpacing: 8,
@@ -494,8 +530,16 @@ class _AdminScreenState extends State<AdminPanel> {
             const Text(' Messages   '),
             Container(width: 10, height: 10, color: context.vc.read),
             const Text(' Sign-ups'),
-            const Spacer(),
-            Text(s.timezone, style: TextStyle(color: context.vc.muted, fontSize: 12)),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                s.timezone,
+                textAlign: TextAlign.end,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: context.vc.muted, fontSize: 12),
+              ),
+            ),
           ],
         ),
       ],
@@ -519,7 +563,7 @@ class _AdminScreenState extends State<AdminPanel> {
         children: [
           Checkbox(value: _selected.containsKey(u.id), onChanged: (v) => setState(() => v == true ? _selected[u.id] = u.label : _selected.remove(u.id))),
           Avatar(name: u.name, url: u.avatarPath == null ? null : api.avatarUrl(u.avatarPath!), id: u.id, size: 40),
-          const SizedBox(width: 10),
+          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -545,7 +589,8 @@ class _AdminScreenState extends State<AdminPanel> {
                   ],
                 ),
                 if (!u.isAdmin && !me)
-                  Row(
+                  Wrap(
+                    spacing: 8,
                     children: [
                       TextButton(onPressed: () => _block(u, !u.blocked), child: Text(u.blocked ? 'Unblock' : 'Block')),
                       TextButton(
@@ -568,6 +613,41 @@ class _AdminScreenState extends State<AdminPanel> {
     );
   }
 
+  /// One recent announcement with its Delete button.
+  Widget _bcRow(Map<String, dynamic> b) {
+    final vc = context.vc;
+    return Padding(
+      key: ValueKey('bc-${b['id']}'),
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('${b['title']}', style: const TextStyle(fontWeight: FontWeight.w600), maxLines: 2, overflow: TextOverflow.ellipsis),
+                const SizedBox(height: 2),
+                Text(
+                  '${b['audience'] == 'all' ? 'All users' : 'Selected'} · ${fmtListTime(DateTime.tryParse('${b['created_at']}')?.toLocal())}',
+                  style: TextStyle(color: vc.muted, fontSize: 12),
+                ),
+                const SizedBox(height: 2),
+                Text('${b['body']}', maxLines: 3, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          IconButton(
+            tooltip: 'Delete announcement',
+            icon: Icon(Icons.delete_outline_rounded, color: vc.danger),
+            onPressed: () => _deleteBc(b),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final vc = context.vc;
@@ -579,7 +659,8 @@ class _AdminScreenState extends State<AdminPanel> {
       body: RefreshIndicator(
         onRefresh: _reload,
         child: ListView(
-          padding: const EdgeInsets.only(bottom: 32),
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          padding: EdgeInsets.only(bottom: 32 + MediaQuery.viewPaddingOf(context).bottom),
           children: [
             Container(
               margin: const EdgeInsets.fromLTRB(12, 8, 12, 8),
@@ -616,6 +697,7 @@ class _AdminScreenState extends State<AdminPanel> {
                   }
                 },
               ),
+              const SizedBox(height: 4),
               if (_loadingUsers && _users.isEmpty) _muted('Loading…'),
               if (_usersErr != null) _muted(_usersErr!),
               if (!_loadingUsers && _usersErr == null && _users.isEmpty) _muted(_q.isNotEmpty ? 'Nobody matches.' : 'No users yet.'),
@@ -633,7 +715,9 @@ class _AdminScreenState extends State<AdminPanel> {
                             },
                       child: const Text('← Prev'),
                     ),
-                    Text(pagerText(_offset, _users.length, _total)),
+                    Flexible(
+                      child: Text(pagerText(_offset, _users.length, _total), textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    ),
                     TextButton(
                       onPressed: _offset + _users.length >= _total
                           ? null
@@ -648,83 +732,88 @@ class _AdminScreenState extends State<AdminPanel> {
             ]),
             _card('Announce as Vayro Official', Icons.campaign_outlined, note: 'Shows as a verified, read-only chat for users. Plain text, one-way.', [
               SegmentedButton<String>(
+                showSelectedIcon: false,
                 segments: [
-                  const ButtonSegment(value: 'all', label: Text('All users')),
-                  ButtonSegment(value: 'selected', label: Text('Selected users (${_selected.length})')),
+                  const ButtonSegment(
+                    value: 'all',
+                    label: Text('All users', maxLines: 1, overflow: TextOverflow.ellipsis),
+                  ),
+                  ButtonSegment(
+                    value: 'selected',
+                    label: Text('Selected (${_selected.length})', maxLines: 1, overflow: TextOverflow.ellipsis),
+                  ),
                 ],
                 selected: {_audience},
                 onSelectionChanged: (v) => setState(() => _audience = v.first),
               ),
-              const SizedBox(height: 8),
+              _gap,
               TextField(
                 controller: _title,
                 maxLength: 80,
-                decoration: const InputDecoration(hintText: 'Title (e.g. New feature)'),
+                decoration: const InputDecoration(labelText: 'Title', hintText: 'e.g. New feature'),
               ),
+              _gap,
               TextField(
                 controller: _body,
                 maxLength: 1000,
                 minLines: 3,
                 maxLines: 8,
-                decoration: const InputDecoration(hintText: 'Message to users (plain text, max 1000 characters)'),
+                keyboardType: TextInputType.multiline,
+                decoration: const InputDecoration(labelText: 'Message', hintText: 'Plain text, max 1000 characters', alignLabelWithHint: true),
               ),
-              Align(
-                alignment: Alignment.centerRight,
-                child: FilledButton.icon(onPressed: _sending ? null : _send, icon: const Icon(Icons.send_rounded, size: 18), label: const Text('Send')),
-              ),
-              const SizedBox(height: 8),
-              Text('Recent announcements', style: TextStyle(color: vc.muted, fontSize: 13)),
+              _gap,
+              FilledButton.icon(onPressed: _sending ? null : _send, icon: const Icon(Icons.send_rounded, size: 18), label: const Text('Send')),
+              const SizedBox(height: 20),
+              Text('Recent announcements', style: TextStyle(color: vc.muted, fontSize: 13, fontWeight: FontWeight.w600)),
+              const SizedBox(height: 4),
               if (_bcs == null) _muted(_bcErr ?? 'Loading…'),
               if (_bcs != null && _bcs!.isEmpty) _muted('None yet.'),
-              for (final b in _bcs ?? const <Map<String, dynamic>>[])
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text('${b['title']}', style: const TextStyle(fontWeight: FontWeight.w600)),
-                  subtitle: Text(
-                    '${b['audience'] == 'all' ? 'All users' : 'Selected'} · ${fmtListTime(DateTime.tryParse('${b['created_at']}')?.toLocal())}\n${b['body']}',
-                    maxLines: 4,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
+              for (final b in _bcs ?? const <Map<String, dynamic>>[]) _bcRow(b),
             ]),
             _card('Also from YG (app links)', Icons.apps_rounded, note: 'Round app icons at the bottom of the You tab. Changes show in the app the next time the You tab opens.', [
               TextField(
                 controller: _ygName,
                 maxLength: 40,
-                decoration: const InputDecoration(hintText: 'App name (e.g. PDF Editor)'),
+                decoration: const InputDecoration(labelText: 'App name', hintText: 'e.g. PDF Editor'),
               ),
+              _gap,
               TextField(
                 controller: _ygUrl,
                 keyboardType: TextInputType.url,
-                decoration: const InputDecoration(hintText: 'https://…'),
+                decoration: const InputDecoration(labelText: 'Link', hintText: 'https://…'),
               ),
+              _gap,
               DropdownButtonFormField<String>(
                 initialValue: _ygIcon,
+                isExpanded: true,
                 decoration: const InputDecoration(labelText: 'Icon'),
                 items: [for (final i in ygIcons) DropdownMenuItem(value: i, child: Text(i))],
                 onChanged: (v) => setState(() => _ygIcon = v ?? _ygIcon),
               ),
+              _gap,
               TextField(
                 controller: _ygLogo,
                 keyboardType: TextInputType.url,
-                decoration: const InputDecoration(hintText: 'Logo image link (optional, square PNG/JPG)'),
+                decoration: const InputDecoration(labelText: 'Logo link (optional)', hintText: 'Square PNG/JPG, https://…'),
               ),
-              Align(
-                alignment: Alignment.centerRight,
-                child: FilledButton.icon(onPressed: _ygAdd, icon: const Icon(Icons.add_rounded, size: 18), label: const Text('Add app')),
-              ),
+              _gap,
+              FilledButton.icon(onPressed: _ygAdd, icon: const Icon(Icons.add_rounded, size: 18), label: const Text('Add app')),
+              const SizedBox(height: 8),
               if (_yg == null) _muted(_ygErr ?? 'Loading…'),
               if (_yg != null && _yg!.isEmpty) _muted('No apps yet. The section is hidden in the app.'),
               for (final (i, a) in (_yg ?? const <Map<String, dynamic>>[]).indexed)
                 Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  padding: const EdgeInsets.symmetric(vertical: 8),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text('${a['name']}${a['enabled'] == true ? '' : ' (hidden)'}', style: const TextStyle(fontWeight: FontWeight.w600)),
                       Text('${a['url']}\nIcon: ${a['icon']}${a['logo_url'] != null ? ' · has logo' : ''}', style: TextStyle(color: vc.muted, fontSize: 12)),
+                      const SizedBox(height: 4),
                       Wrap(
-                        spacing: 4,
+                        spacing: 8,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           IconButton(tooltip: 'Up', onPressed: i == 0 ? null : () => _ygMove(i, -1), icon: const Icon(Icons.arrow_upward_rounded, size: 20)),
                           IconButton(tooltip: 'Down', onPressed: i == _yg!.length - 1 ? null : () => _ygMove(i, 1), icon: const Icon(Icons.arrow_downward_rounded, size: 20)),
@@ -733,7 +822,11 @@ class _AdminScreenState extends State<AdminPanel> {
                             onPressed: () => _ygUpd(a['id'] as String, {'enabled': a['enabled'] != true}, a['enabled'] == true ? 'Hidden' : 'Shown'),
                             child: Text(a['enabled'] == true ? 'Hide' : 'Show'),
                           ),
-                          TextButton(onPressed: () => _ygRemove(a), child: const Text('Remove')),
+                          TextButton(
+                            onPressed: () => _ygRemove(a),
+                            style: TextButton.styleFrom(foregroundColor: vc.danger),
+                            child: const Text('Remove'),
+                          ),
                         ],
                       ),
                     ],
