@@ -22,7 +22,10 @@ unzip -tq "$APK" > /dev/null || { echo "::error::zip test failed (corrupt APK)";
 # 3. Signatures, checked for every Android version the app supports.
 OUT=$("$BT/apksigner" verify --verbose --print-certs --min-sdk-version 24 "$APK")
 echo "$OUT" | grep -E "^Verif|Signer #1 certificate (DN|SHA-256)"
-echo "$OUT" | grep -q "Verified using v1 scheme (JAR signing): true" || { echo "::error::no v1 (JAR) signature"; exit 1; }
+# apksigner only checks v1 for Android < 7.0, so check the JAR signature that way.
+V1=$("$BT/apksigner" verify --verbose --min-sdk-version 18 "$APK")
+echo "$V1" | grep -q "Verified using v1 scheme (JAR signing): true" || { echo "::error::no valid v1 (JAR) signature"; exit 1; }
+echo "v1 (JAR) signature: valid"
 echo "$OUT" | grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" || { echo "::error::no v2 signature"; exit 1; }
 # 4. The manifest parses (what the phone's installer reads first).
 B=$("$BT/aapt2" dump badging "$APK")

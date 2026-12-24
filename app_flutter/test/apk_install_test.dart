@@ -56,9 +56,10 @@ void main() {
     final s = File('../.github/scripts/verify-apk.sh').readAsStringSync();
     expect(w, contains('-Ptarget-platform=android-arm,android-arm64'));
     expect(w, contains('Verify the published APK'));
+    expect(w, contains('--v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true'), reason: 'Gradle drops v1 for minSdk 24; apksigner re-signs with the same key');
     expect(RegExp(r'verify-apk\.sh').allMatches(w).length, greaterThanOrEqualTo(2));
     expect(w, contains('vayro-next.apk'), reason: 'upload first, then swap (no window without vayro.apk)');
-    for (final needle in ['apksigner', '--min-sdk-version 24', 'v1 scheme (JAR signing): true', 'aapt2', 'dump badging', 'unzip -tq', 'zipalign']) {
+    for (final needle in ['apksigner', '--min-sdk-version 24', '--min-sdk-version 18', 'v1 scheme (JAR signing): true', 'aapt2', 'dump badging', 'unzip -tq', 'zipalign']) {
       expect(s, contains(needle));
     }
   });
