@@ -66,6 +66,14 @@ See the "Progress log" below (newest last). Anything not marked done there is st
 - B9 still open (part 2): bubble tails + exact WhatsApp bubble radii/padding, chat header layout (back, avatar, name/online, video, call, ⋮), composer exact layout (emoji inside pill, attach, camera, mic), WhatsApp-style icons in bottom nav (Chats/Updates/Calls/You), profile screen and settings lists in WhatsApp layout, Favourites sync across devices (needs chat_prefs.favourite column), web top bar/FAB on mobile (mobile CSS hides .fab), golden screenshots committed per screen.
 - Tooling this run: Flutter 3.50.3 tarball extracted with python (no xz binary), Dart 3.14.3 arm64 SDK swapped in, flutter_tools.snapshot deleted.
 
+## Progress log 2026-12-24 (releases 1.0.14–1.0.17)
+- 1.0.14 (fresh-install APK fix): PR #13 merged (0a1cd5e). CI re-signs with apksigner v1+v2+v3 using the same key (Gradle drops v1 for minSdk 24); "Verify the published APK" passed: vayro.apk 47,650,431 bytes, v1 valid (checked with min-sdk 18), v2+v3 true. Pages sw.js hush-v3.10.0.
+- 1.0.15 (private accounts fix): PR #14 merged (29cb2fd), release "Vayro Android 1.0.15", vayro.apk 47,666,815 bytes, same signature checks. Pages sw.js hush-v3.11.0. SQL already live.
+- 1.0.16 (Add members sheet header, Requests row, compact Accept): PR #15 merged (bbd0735). App only, no web change, so sw.js stays hush-v3.11.0.
+- 1.0.17 (What's new sheet): CHANGELOG.md is the one source. `node scripts/gen-whats-new.mjs` writes app_flutter/assets/whats_new.json + the README "What's new" section; CI runs it with `--check`. Every CHANGELOG version needs a `ગુજરાતી:` line. App shows the sheet once after an update and from You → Help and feedback → What's new. Tests: test/whats_new_test.dart.
+- Release check each time: CI log of the main run, step "Verify the published APK" (size, versionName, v1/v2/v3), then `curl https://gohil78.github.io/vayro/sw.js` for the cache version.
+- Not started: UI redesign (B9 part 2 leftovers). Open question for the owner: what "key login" means.
+
 ## Prompt for the next run
 Continue Vayro (repo Gohil78/vayro). Read HANDOFF.md and PARITY.md first. Commit as Gohil78 <355988507+Gohil78@users.noreply.github.com>. Commit and push after every finished item.
 1. If 1.0.12 (branch feature/whatsapp-ui-1.0.12) is not merged yet: get CI green, PR to main (draft=false), merge, verify release latest = "Vayro Android 1.0.12" and Pages sw.js hush-v3.8.0.

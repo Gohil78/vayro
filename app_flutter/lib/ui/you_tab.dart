@@ -24,6 +24,7 @@ import 'pick_chats_screen.dart';
 import 'profile_setup_screen.dart';
 import 'settings_screen.dart';
 import 'theme.dart';
+import 'whats_new_sheet.dart';
 import 'update_card.dart';
 import 'widgets/common.dart';
 
@@ -793,6 +794,7 @@ class HelpScreen extends StatelessWidget {
             badge: UpdateChecker.instance.hasUpdate ? 1 : 0,
             onTap: checkForUpdates,
           ),
+          YouItem(icon: Icons.auto_awesome_rounded, label: t("What's new"), onTap: openWhatsNew),
         ]),
         _note(context, t('For files over 50 MB (sent phone to phone), use the website for now.')),
       ]);

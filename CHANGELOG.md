@@ -5,6 +5,16 @@ The Android build (`.github/workflows/flutter-android.yml`) copies the section o
 current app version (from `app_flutter/pubspec.yaml`) into the GitHub release `latest`,
 and the app shows it under "What's new" when it offers the update.
 Keep the heading format `## X.Y.Z` (the date after it is optional).
+After editing, run `node scripts/gen-whats-new.mjs`: it writes the app's "What's new"
+sheet (`app_flutter/assets/whats_new.json`) and the "What's new" section of README.md
+(CI fails when they are out of date).
+
+## 1.0.17 — 2026-12-24
+
+- New: after an update, Vayro shows "What's new" once with the list of changes. You can open it again any time from You → Help and feedback → What's new.
+- The same list is on the update card before you download, in the GitHub release and in the README.
+
+ગુજરાતી: અપડેટ પછી ઍપમાં "નવું શું છે" ની યાદી દેખાશે.
 
 ## 1.0.16 — 2026-12-24
 
