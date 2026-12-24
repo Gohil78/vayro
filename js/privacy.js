@@ -10,6 +10,7 @@ export function detailsHidden({ me, p, isSupported, directChat, requests }) {
   if (!isSupported || !p || !me || p.id === me) return false;
   if (!isPrivate(p)) return false;
   if (directChat) return false;
+  if (p.can_reach === true) return false; // the server says I may (vayro_people)
   return !requests.some((r) => r.status === 'accepted' && (r.from_user === me || r.to_user === me) && otherOf(r, me) === p.id);
 }
 
@@ -22,6 +23,25 @@ export function parseReach(r) {
 export function serverMissing(err) {
   const s = String(err?.message || err?.code || err || '') + ' ' + String(err?.code || '');
   return /PGRST202|PGRST205|42883|42P01|42703|Could not find the (function|table)/.test(s) || (/does not exist/.test(s) && /function|relation|column/.test(s));
+}
+
+/** start_direct_chat refused a new chat with a private account (2026-12-24 SQL). */
+export const isPrivateAccountError = (err) => /private_account/.test(String(err?.message || err || ''));
+
+/** A short message instead of a raw Postgres error. */
+export function friendlyError(err, t = (s) => s) {
+  const s = String(err?.message || err || '') + ' ' + String(err?.code || '');
+  if (/42501|permission denied/.test(s)) return t('Could not change it. Please update Vayro and try again.');
+  if (/private_account/.test(s)) return t('Request sent');
+  return err?.message || String(err);
+}
+
+/** A vayro_people row over what we know: keep photo / About only when reachable. */
+export function peopleRow(row, old) {
+  const out = { ...row };
+  if (row.can_reach === true && row.avatar_path == null && old?.avatar_path != null) out.avatar_path = old.avatar_path;
+  if (row.can_reach === true && row.about == null && old?.about != null) out.about = old.about;
+  return out;
 }
 
 export const incoming = (me, all) => all.filter((r) => r.to_user === me && r.status === 'pending').sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
@@ -46,11 +66,7 @@ export class Contacts {
     const { data, error } = await this.app.sb.from('contact_requests').select('*').order('created_at', { ascending: false }).limit(200);
     if (error) return;
     this.list = data || [];
-    const need = [...new Set(this.list.map((r) => otherOf(r, this.me)))].filter((id) => !this.app.profiles.has(id));
-    if (need.length) {
-      const { data: ps } = await this.app.sb.from('profiles').select('id,username,display_name,about,avatar_path,current_key_id,last_seen').in('id', need);
-      for (const p of ps || []) this.app.profiles.set(p.id, { ...this.app.profiles.get(p.id), ...p });
-    }
+    await this.loadPeople([...new Set(this.list.map((r) => otherOf(r, this.me)))]);
     await this.loadTypes([...this.app.profiles.keys()]);
     if (!this.ch) {
       this.ch = this.app.sb.channel('requests:' + this.me)
@@ -58,6 +74,20 @@ export class Contacts {
         .subscribe();
     }
     this.app.renderChatList?.();
+  }
+
+  /** Name / username / account_type / can_reach of anyone by id (search, requests).
+   *  profiles RLS only shows people we share a chat with, hence the RPC. */
+  async loadPeople(ids) {
+    if (!this.ready || !ids.length) return;
+    const { data, error } = await this.app.sb.rpc('vayro_people', { p_ids: ids.slice(0, 200) });
+    if (error) {
+      if (!serverMissing(error)) console.warn('people', error.message);
+      const { data: ps } = await this.app.sb.from('profiles').select('id,username,display_name,about,avatar_path,current_key_id,last_seen').in('id', ids);
+      for (const p of ps || []) this.app.profiles.set(p.id, { ...this.app.profiles.get(p.id), ...p });
+      return;
+    }
+    for (const p of data || []) this.app.profiles.set(p.id, { ...this.app.profiles.get(p.id), ...peopleRow(p, this.app.profiles.get(p.id)) });
   }
 
   /** account_type of people we know (its own query: the column is new). */
@@ -84,16 +114,36 @@ export class Contacts {
     if (error) throw error;
     this.list = this.list.map((x) => (x.id === r.id ? { ...x, status: accept ? 'accepted' : 'declined' } : x));
     if (!accept) return null;
-    const { data: cid, error: e2 } = await this.app.sb.rpc('start_direct_chat', { other: r.from_user });
-    if (e2) throw e2;
-    return cid;
+    const { cid } = await this.startChat(r.from_user);
+    return cid || null;
   }
 
-  async setPrivate(on) {
-    const { data, error } = await this.app.sb.from('profiles').update({ account_type: on ? 'private' : 'public' }).eq('id', this.me).select().single();
-    if (error) throw error;
+  async setPrivate(on, t) {
+    const type = on ? 'private' : 'public';
+    // RPC first: profiles only allows updates of listed columns, and
+    // account_type was not one of them ("permission denied for table profiles").
+    const { error } = await this.app.sb.rpc('vayro_set_account_type', { p_type: type });
+    if (error) {
+      if (!serverMissing(error)) throw new Error(friendlyError(error, t));
+      const { error: e2 } = await this.app.sb.from('profiles').update({ account_type: type }).eq('id', this.me);
+      if (e2) throw new Error(friendlyError(e2, t));
+    }
+    const { data, error: e3 } = await this.app.sb.from('profiles').select('*').eq('id', this.me).single();
+    if (e3) throw e3;
     this.app.profile = data;
     this.app.profiles.set(this.me, data);
+  }
+
+  /** start_direct_chat; a refused private account becomes a request. Returns {cid} or {reach}. */
+  async startChat(uid) {
+    let { data, error } = await this.app.sb.rpc('start_direct_chat', { other: uid });
+    if (error && isPrivateAccountError(error)) {
+      const reach = await this.request(uid);
+      if (reach !== 'accepted') return { reach };
+      ({ data, error } = await this.app.sb.rpc('start_direct_chat', { other: uid }));
+    }
+    if (error) throw error;
+    return { cid: data };
   }
 
   reset() { if (this.ch) this.app.sb.removeChannel(this.ch); this.ch = null; this.list = []; }

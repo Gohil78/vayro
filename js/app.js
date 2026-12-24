@@ -1531,6 +1531,7 @@ class App {
     if (uid === this.me.id) return this.openSettings();
     const { data: fresh } = await this.sb.from('profiles').select('id,username,display_name,about,avatar_path,current_key_id,last_seen').eq('id', uid).maybeSingle();
     if (fresh) this.profiles.set(uid, { ...this.profiles.get(uid), ...fresh });
+    else await this.contacts?.loadPeople([uid]); // not in a chat with me (search / requests): RLS hides the row
     await this.contacts?.loadTypes([uid]);
     const p = this.profiles.get(uid) || { id: uid };
     const c = chatId ? this.chats.get(chatId) : [...this.chats.values()].find((x) => !x.is_group && x.peer_id === uid);
@@ -1638,7 +1639,7 @@ class App {
       if (v.length < 3) { results.replaceChildren(h('p', { class: 'muted small pad' }, t('Type at least 3 letters of a username, or a full email address.'))); return; }
       const { data, error } = await this.sb.rpc('find_users', { q: v });
       if (error) return results.replaceChildren(h('p', { class: 'muted pad' }, error.message));
-      await this.contacts?.loadTypes(data.map((u) => u.id));
+      await this.contacts?.loadPeople(data.map((u) => u.id));
       results.replaceChildren(...(data.length ? data.map((u) => ({ ...u, ...this.profiles.get(u.id) })).map((u) => h('button', { class: 'list-item', type: 'button', onclick: async (e) => {
         this.profiles.set(u.id, { ...this.profiles.get(u.id), ...u });
         // Private accounts: ask first ("Request sent"); public ones open at once.
@@ -1649,10 +1650,9 @@ class App {
           const tag = e.currentTarget?.querySelector('.req-tag'); if (tag && reach === 'pending') tag.textContent = t('Request sent');
           return;
         }
-        const { data: cid, error: e2 } = await this.sb.rpc('start_direct_chat', { other: u.id });
-        if (e2) return toast(e2.message);
-        this.profiles.set(u.id, { ...this.profiles.get(u.id), ...u });
-        s.close(); await this.loadChats(); this.openChat(cid);
+        const res = await this.startChatWith(u.id);
+        if (!res) return;
+        s.close(); await this.loadChats(); this.openChat(res);
       } }, avatar(u.display_name || u.username, this.avatarUrl(u), 42), h('div', { class: 'grow' }, h('b', null, u.display_name || u.username), h('small', { class: 'muted block' }, '@' + u.username + (u.about && !this.contacts?.hidden(u) ? ' · ' + u.about : ''))), h('small', { class: 'muted req-tag' }, this.contacts?.sentTo(u.id) ? t('Request sent') : this.contacts?.hidden(u) ? icon('lock', 16) : ''))) : [h('p', { class: 'muted pad' }, t('Nobody found. Ask them to join and set a username.'))]));
     }, 300);
     q.addEventListener('input', run);
@@ -1667,16 +1667,30 @@ class App {
     try { reach = this.contacts ? await this.contacts.request(uid) : 'accepted'; } catch (err) { return toast(err.message || String(err)); }
     if (reach === 'blocked') return toast(t('You can’t message this person'));
     if (reach === 'pending') return toast(t('Request sent'));
-    const { data: cid, error } = await this.sb.rpc('start_direct_chat', { other: uid });
-    if (error) return toast(error.message);
+    const cid = await this.startChatWith(uid);
+    if (!cid) return;
     await this.loadChats(); this.openChat(cid);
+  }
+
+  /** Opens / creates the 1:1 chat; a private account gets a request instead (toast). */
+  async startChatWith(uid) {
+    if (!this.contacts) {
+      const { data, error } = await this.sb.rpc('start_direct_chat', { other: uid });
+      if (error) { toast(error.message); return null; }
+      return data;
+    }
+    try {
+      const r = await this.contacts.startChat(uid);
+      if (r.reach) { toast(r.reach === 'blocked' ? t('You can’t message this person') : t('Request sent')); return null; }
+      return r.cid;
+    } catch (err) { toast(err.message || String(err)); return null; }
   }
 
   pickAccountPrivacy(anchor, close) {
     const cur = this.profile?.account_type === 'private';
     const set = async (on) => {
       if (on === cur) return;
-      try { await this.contacts.setPrivate(on); toast(on ? t('Your account is now private') : t('Your account is now public')); close?.(); this.renderTabBody(); }
+      try { await this.contacts.setPrivate(on, t); toast(on ? t('Your account is now private') : t('Your account is now public')); close?.(); this.renderTabBody(); }
       catch (err) { toast(err.message || String(err)); }
     };
     popMenu([

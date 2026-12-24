@@ -1039,6 +1039,8 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
         await _loadProfiles([id]);
       } catch (_) {}
     }
+    // Not in a chat with me (search, requests): RLS hides the row.
+    if (!profiles.containsKey(id) && privacyReady) await loadPeople([id]);
     return profiles[id];
   }
 
@@ -1097,7 +1099,7 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
       contactRequests
         ..clear()
         ..addAll(rows.map(ContactRequest.new));
-      await _loadProfiles(contactRequests.map((r) => r.other(uid)));
+      await loadPeople(contactRequests.map((r) => r.other(uid)));
       _subscribeRequests();
       notifyListeners();
     } catch (e) {
@@ -1115,10 +1117,46 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Switch my account between public and private.
   Future<void> setPrivateAccount(bool private) async {
-    final data = await sb.from('profiles').update({'account_type': private ? 'private' : 'public'}).eq('id', uid).select().single();
+    final type = private ? 'private' : 'public';
+    try {
+      // 1.0.15: an RPC, because profiles only allows updates of listed columns
+      // (account_type was not one of them: "permission denied for table profiles").
+      await sb.rpc('vayro_set_account_type', params: {'p_type': type});
+    } catch (e) {
+      if (!Privacy.serverMissing(e)) throw PrivacyError(Privacy.friendlyError(e));
+      try {
+        await sb.from('profiles').update({'account_type': type}).eq('id', uid);
+      } catch (e2) {
+        throw PrivacyError(Privacy.friendlyError(e2));
+      }
+    }
+    final data = await sb.from('profiles').select().eq('id', uid).single();
     profile = Profile(data);
     profiles[uid] = profile!;
     notifyListeners();
+  }
+
+  /// Name, username, account type and can_reach of anyone by id (search
+  /// results, requests), photo / About only when I may reach them. Profiles
+  /// RLS only shows people I share a chat with, so this goes through the
+  /// vayro_people RPC (2026-12-24 SQL); without it, the old profile read.
+  Future<void> loadPeople(Iterable<String> ids) async {
+    final need = ids.toSet().toList();
+    if (need.isEmpty) return;
+    try {
+      for (var i = 0; i < need.length; i += 200) {
+        final part = need.sublist(i, i + 200 > need.length ? need.length : i + 200);
+        final rows = await sb.rpc('vayro_people', params: {'p_ids': part}) as List;
+        for (final r in rows.cast<Map<String, dynamic>>()) {
+          final id = r['id'] as String;
+          // Keep what a shared chat already showed (current_key_id, last_seen).
+          profiles[id] = profiles[id]?.merge(Privacy.peopleRow(r, profiles[id]?.raw)) ?? Profile(r);
+        }
+      }
+    } catch (e) {
+      if (!Privacy.serverMissing(e)) debugPrint('people: $e');
+      await _loadProfiles(need);
+    }
   }
 
   /// Ask to chat with [other]. Public accounts (and everyone before the SQL
@@ -1317,14 +1355,38 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<String?> startDirectChat(String otherId) async {
-    final cid = await sb.rpc('start_direct_chat', params: {'other': otherId});
+    Object? cid;
+    try {
+      cid = await sb.rpc('start_direct_chat', params: {'other': otherId});
+    } catch (e) {
+      // The server refuses a NEW chat with a private account (2026-12-24 SQL):
+      // send the request instead and say so.
+      if (Privacy.isPrivateAccountError(e)) {
+        final r = await requestContact(otherId);
+        if (r != ReachResult.accepted) throw ReachException(r);
+        cid = await sb.rpc('start_direct_chat', params: {'other': otherId});
+      } else {
+        rethrow;
+      }
+    }
     await loadChats();
     return cid as String?;
   }
 
   Future<List<Map<String, dynamic>>> findUsers(String q) async {
-    final r = await sb.rpc('find_users', params: {'q': q});
-    return (r as List).cast<Map<String, dynamic>>();
+    final r = (await sb.rpc('find_users', params: {'q': q}) as List).cast<Map<String, dynamic>>();
+    // Account type + can_reach for the lock icon and "Request sent".
+    if (privacyReady && r.isNotEmpty) {
+      await loadPeople(r.map((u) => u['id'] as String));
+      return [for (final u in r) {...u, ...?_typeOf(u['id'] as String)}];
+    }
+    return r;
+  }
+
+  Map<String, dynamic>? _typeOf(String id) {
+    final raw = profiles[id]?.raw;
+    if (raw == null || !raw.containsKey('account_type')) return null;
+    return {'account_type': raw['account_type'], if (raw.containsKey('can_reach')) 'can_reach': raw['can_reach']};
   }
 
   // ------------------------------------------------------------ realtime

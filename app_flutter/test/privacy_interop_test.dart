@@ -35,6 +35,18 @@ void main() {
       {'me': me, 'p': priv, 'supported': true, 'directChat': false, 'requests': [r('a', 'p1', me, 'accepted')]},
       {'me': me, 'p': priv, 'supported': true, 'directChat': false, 'requests': [r('a', 'x', 'p1', 'accepted')]},
       {'me': 'p1', 'p': priv, 'supported': true, 'directChat': false, 'requests': []},
+      // 1.0.15: vayro_people's can_reach decides when present
+      {'me': me, 'p': {...priv, 'can_reach': true}, 'supported': true, 'directChat': false, 'requests': []},
+      {'me': me, 'p': {...priv, 'can_reach': false}, 'supported': true, 'directChat': false, 'requests': []},
+      {'me': me, 'p': {...pub, 'can_reach': false}, 'supported': true, 'directChat': false, 'requests': []},
+    ];
+    final privErr = ['P0001: private_account', 'permission denied for table profiles', 'no such user'];
+    final friendly = ['permission denied for table profiles (42501)', 'private_account'];
+    final people = [
+      [{'id': 'a', 'can_reach': true, 'avatar_path': null, 'about': null}, {'avatar_path': 'old.jpg', 'about': 'hi'}],
+      [{'id': 'a', 'can_reach': false, 'avatar_path': null, 'about': null}, {'avatar_path': 'old.jpg', 'about': 'hi'}],
+      [{'id': 'a', 'can_reach': true, 'avatar_path': 'new.jpg', 'about': 'yo'}, {'avatar_path': 'old.jpg'}],
+      [{'id': 'a', 'can_reach': true, 'avatar_path': null, 'about': null}, null],
     ];
     final reach = [
       {'status': 'accepted'},
@@ -65,10 +77,13 @@ void main() {
       'incoming': Privacy.incoming(me, all.map(ContactRequest.new)).map((x) => x.id).toList(),
       'sent': Privacy.sent(me, all.map(ContactRequest.new)).map((x) => x.id).toList(),
       'supported': [for (final p in supported) Privacy.supported(p)],
+      'privErr': [for (final e in privErr) Privacy.isPrivateAccountError(Exception(e))],
+      'friendly': [for (final e in friendly) Privacy.friendlyError(Exception(e))],
+      'people': [for (final x in people) Privacy.peopleRow((x[0] as Map).cast<String, dynamic>(), (x[1] as Map?)?.cast<String, dynamic>())],
     };
 
     final p = await Process.start('node', ['test/js/privacy.mjs']);
-    p.stdin.write(jsonEncode({'hidden': hidden, 'reach': reach, 'missing': missing, 'me': me, 'all': all, 'supported': supported}));
+    p.stdin.write(jsonEncode({'hidden': hidden, 'reach': reach, 'missing': missing, 'me': me, 'all': all, 'supported': supported, 'privErr': privErr, 'friendly': friendly, 'people': people}));
     await p.stdin.close();
     final out = await p.stdout.transform(utf8.decoder).join();
     final err = await p.stderr.transform(utf8.decoder).join();

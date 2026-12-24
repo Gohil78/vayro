@@ -6,6 +6,15 @@ current app version (from `app_flutter/pubspec.yaml`) into the GitHub release `l
 and the app shows it under "What's new" when it offers the update.
 Keep the heading format `## X.Y.Z` (the date after it is optional).
 
+## 1.0.15 — 2026-12-24
+
+- Fix: switching your account to Private (or back to Public) showed an error. It works now, in the app and on the website.
+- Private accounts are now really private: a new person can only message you after you accept their request, and your photo and About stay hidden from them until then (also in search).
+- Requests now show the name and username of who sent them.
+- Tapping "Message" on a private account sends a request and shows "Request sent" instead of an error.
+
+ગુજરાતી: પબ્લિક / પ્રાઇવેટ એકાઉન્ટ બદલતાં આવતી ભૂલ સુધારી. હવે પ્રાઇવેટ એકાઉન્ટમાં વિનંતી સ્વીકારો પછી જ નવા લોકો મેસેજ કરી શકે છે.
+
 ## 1.0.14 — 2026-12-24
 
 - Fix: installing Vayro for the first time from the download page could fail with "App not installed as package appears to be invalid". The APK is now signed with every Android signature scheme (v1, v2 and v3, same key as before, so updates keep working) and uses the classic compressed layout every installer accepts.

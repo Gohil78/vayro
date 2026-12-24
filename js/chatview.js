@@ -1095,8 +1095,8 @@ export class ChatView {
       const name = app.nameOf(m.uid);
       popMenu([
         ['chat', t('Message {name}', { name }), async () => {
-          const { data: cid, error } = await app.sb.rpc('start_direct_chat', { other: m.uid });
-          if (error) return toast(error.message);
+          const cid = await app.startChatWith(m.uid);
+          if (!cid) return;
           s.close(); await app.loadChats(); app.openChat(cid);
         }],
         ['user', t('View {name}', { name }), () => { s.close(); app.openProfile(m.uid); }],
