@@ -11,6 +11,85 @@ It is plain HTML, CSS and JavaScript, with **no build step**.
 
 ---
 
+<!-- WHATS-NEW:START (generated from CHANGELOG.md by scripts/gen-whats-new.mjs) -->
+## What's new
+
+### 1.0.17 — 2026-12-24
+
+- New: after an update, Vayro shows "What's new" once with the list of changes. You can open it again any time from You → Help and feedback → What's new.
+- The same list is on the update card before you download, in the GitHub release and in the README.
+
+ગુજરાતી: અપડેટ પછી ઍપમાં "નવું શું છે" ની યાદી દેખાશે.
+
+### 1.0.16 — 2026-12-24
+
+- Fix: in a group, "Add members" showed its title one letter per line. The sheet now has the title and an Add button with the number of people you picked.
+- Fix: the "Requests" row in Chats had the same squeezed text problem.
+- Requests: the Accept button no longer stretches across the row.
+
+ગુજરાતી: ગ્રુપમાં "સભ્યો ઉમેરો" લખાણ ઊભું (એક એક અક્ષર) દેખાતું હતું તે સુધાર્યું.
+
+### 1.0.15 — 2026-12-24
+
+- Fix: switching your account to Private (or back to Public) showed an error. It works now, in the app and on the website.
+- Private accounts are now really private: a new person can only message you after you accept their request, and your photo and About stay hidden from them until then (also in search).
+- Requests now show the name and username of who sent them.
+- Tapping "Message" on a private account sends a request and shows "Request sent" instead of an error.
+
+ગુજરાતી: પબ્લિક / પ્રાઇવેટ એકાઉન્ટ બદલતાં આવતી ભૂલ સુધારી. હવે પ્રાઇવેટ એકાઉન્ટમાં વિનંતી સ્વીકારો પછી જ નવા લોકો મેસેજ કરી શકે છે.
+
+### 1.0.14 — 2026-12-24
+
+- Fix: installing Vayro for the first time from the download page could fail with "App not installed as package appears to be invalid". The APK is now signed with every Android signature scheme (v1, v2 and v3, same key as before, so updates keep working) and uses the classic compressed layout every installer accepts.
+- The download is much smaller (phones only: no emulator build inside).
+- The app checks that an update download is complete before opening the installer.
+- Download page: shows the version and size, links straight to the file, and explains what to do if Android refuses an old or half-finished download.
+- Website: opening the download page no longer replaces the offline copy of the app.
+
+ગુજરાતી: વેબસાઇટ પરથી પહેલી વાર ઇન્સ્ટોલ કરતાં "package appears to be invalid" આવતું હતું તે સુધાર્યું, અને APK હવે ઘણી નાની છે.
+
+### 1.0.13 — 2026-12-24
+
+- Admin panel: cleaner spacing in the Announce and "Also from YG" forms, stats tiles and dialogs; dialogs scroll when the keyboard is open.
+- Admins can delete an announcement (app and website); it disappears from everyone's Vayro Official chat.
+- Profile setup: fixed a tight gap between the fields.
+- Fix: a chat closed while it was still loading no longer keeps checking for messages in the background.
+
+ગુજરાતી: એડમિન પેનલમાં સારી જગ્યા, અને જાહેરાત (announcement) હવે ડિલીટ કરી શકાય છે.
+
+### 1.0.12 — 2026-12-23
+
+- New WhatsApp look in dark and light: WhatsApp greens, chat wallpaper colour, green and white message bubbles, grey-blue fields.
+- Chats: "Vayro" title with camera and ⋮ menu (New group, Starred, Requests, Read all), green New chat button, round search bar.
+- Filter chips: All, Unread, Favourites, Groups. Long-press a chat → Add to Favourites.
+- Unread chats show the time and count in green.
+- Website: the same colours and the Favourites chip.
+
+ગુજરાતી: નવો WhatsApp જેવો દેખાવ (ડાર્ક અને લાઇટ), લીલા બટન અને બબલ, અને "મનપસંદ" ફિલ્ટર.
+
+### 1.0.11 — 2026-12-23
+
+- Private account: You → Account → Account privacy → Private. New people then send a request first; your photo, About and status stay hidden until you accept.
+- Messaging a private account shows "Request sent". Requests you get show at the top of Chats with Accept and Decline.
+- People you already chat with are not affected.
+- Works after the next server update; until then everyone stays public, as before.
+- Website: the same Account privacy setting, Requests and "Request sent".
+
+ગુજરાતી: હવે એકાઉન્ટ ખાનગી કરી શકો છો — નવા લોકો પહેલા વિનંતી મોકલશે, તમે સ્વીકારો પછી જ ફોટો, About અને સ્ટેટસ દેખાશે.
+
+### 1.0.10 — 2026-12-23
+
+- Sign in with an email code: tap "Email code", type the code from your email, done — no password needed (same as the website).
+- Status videos play inside the status viewer; hold to pause, swipe left or right for the next or previous status.
+- Photo and video statuses post in the background with a progress ring on My status; if it fails, tap Retry.
+- Website: status uploads in the background with Retry, swipe in the status viewer.
+- Ready for private accounts (comes in the next version once the server update runs).
+
+ગુજરાતી: ઇમેઇલ કોડથી સાઇન ઇન; સ્ટેટસ વિડિયો વ્યૂઅરમાં ચાલે છે; ફોટો/વિડિયો સ્ટેટસ પાછળથી અપલોડ થાય છે અને નિષ્ફળ જાય તો ફરી પ્રયાસ કરો.
+
+Older versions: [CHANGELOG.md](CHANGELOG.md).
+<!-- WHATS-NEW:END -->
+
 ## What is already done (17 Dec 2026)
 
 | Part | Status |

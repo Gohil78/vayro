@@ -17,6 +17,7 @@ on:
       - 'CHANGELOG.md'
       - '.github/workflows/flutter-android.yml'
       - '.github/scripts/**'
+      - 'scripts/**'
   pull_request:
     branches: [main]
     paths:
@@ -24,6 +25,7 @@ on:
       - 'CHANGELOG.md'
       - '.github/workflows/flutter-android.yml'
       - '.github/scripts/**'
+      - 'scripts/**'
   workflow_dispatch:
     inputs:
       publish:
@@ -95,6 +97,9 @@ jobs:
 
       - name: Get packages
         run: flutter pub get
+
+      - name: What's new files match CHANGELOG.md
+        run: node ../scripts/gen-whats-new.mjs --check
 
       - name: Analyze
         run: flutter analyze

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
@@ -20,6 +21,7 @@ import 'pick_chats_screen.dart';
 import 'settings_screen.dart' show StarredScreen;
 import 'requests_screen.dart';
 import 'theme.dart';
+import 'whats_new_sheet.dart';
 import 'widgets/common.dart';
 import 'widgets/glass_nav.dart';
 import 'you_tab.dart';
@@ -42,7 +44,13 @@ class _HomeScreenState extends State<HomeScreen> {
     super.initState();
     _app = context.read<VayroApp>();
     _app.pendingOpen.addListener(_openPending);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _openPending());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _openPending();
+      // After an update: the new version's "What's new", once.
+      Future<void>.delayed(const Duration(milliseconds: 900), () {
+        if (mounted) unawaited(maybeShowWhatsNew(context));
+      });
+    });
   }
 
   @override

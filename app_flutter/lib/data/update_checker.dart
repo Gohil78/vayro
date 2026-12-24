@@ -121,6 +121,15 @@ class UpdateChecker extends ChangeNotifier {
   double? progress; // 0..1 while downloading
   bool _loaded = false;
 
+  /// versionName of this APK (null in tests / on the web).
+  Future<String?> installedVersion() async {
+    try {
+      return installed ??= (await PackageInfo.fromPlatform()).version;
+    } catch (_) {
+      return null;
+    }
+  }
+
   bool get hasUpdate => available != null && isNewerVersion(available!.version, installed);
 
   Future<File?> _cacheFile() async {
