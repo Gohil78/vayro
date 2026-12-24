@@ -14,5 +14,8 @@ const out = {
   incoming: P.incoming(cases.me, cases.all).map((r) => r.id),
   sent: P.sent(cases.me, cases.all).map((r) => r.id),
   supported: cases.supported.map((p) => P.supported(p)),
+  privErr: cases.privErr.map((e) => P.isPrivateAccountError(new Error(e))),
+  friendly: cases.friendly.map((e) => P.friendlyError(new Error(e))),
+  people: cases.people.map(([row, old]) => P.peopleRow(row, old)),
 };
 process.stdout.write(JSON.stringify(out));

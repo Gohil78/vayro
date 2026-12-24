@@ -1,3 +1,4 @@
+import '../i18n/i18n.dart';
 import '../util/format.dart';
 import 'models.dart';
 
@@ -27,6 +28,23 @@ class ContactRequest {
 /// Result of asking to chat with someone.
 enum ReachResult { accepted, pending, blocked }
 
+/// A short, readable privacy error for a toast.
+class PrivacyError implements Exception {
+  PrivacyError(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
+
+/// Thrown by startDirectChat when it sent a request instead of opening a chat.
+/// toString is what the screens show in their toast.
+class ReachException implements Exception {
+  ReachException(this.result);
+  final ReachResult result;
+  @override
+  String toString() => result == ReachResult.blocked ? t('You can’t message this person') : t('Request sent');
+}
+
 class Privacy {
   Privacy._();
 
@@ -47,6 +65,7 @@ class Privacy {
     if (!supported || p == null || me == null || p.id == me) return false;
     if (!isPrivate(p.raw)) return false;
     if (directChat) return false;
+    if (p.raw['can_reach'] == true) return false; // the server says I may (vayro_people)
     return !requests.any((r) => r.accepted && r.other(me) == p.id && (r.from == me || r.to == me));
   }
 
@@ -74,6 +93,27 @@ class Privacy {
         s.contains('Could not find the table') ||
         (s.contains('does not exist') && (s.contains('function') || s.contains('relation') || s.contains('column')));
   }
+
+  /// The server refused a new chat with a private account (start_direct_chat).
+  static bool isPrivateAccountError(Object e) => e.toString().contains('private_account');
+
+  /// A short message instead of a raw Postgres error.
+  static String friendlyError(Object e) {
+    final s = e.toString();
+    if (s.contains('42501') || s.contains('permission denied')) return t('Could not change it. Please update Vayro and try again.');
+    if (s.contains('private_account')) return t('Request sent');
+    final m = RegExp(r'message: ([^,)]+)').firstMatch(s);
+    return m?.group(1) ?? s;
+  }
+
+  /// A vayro_people row merged over what I already know: photo / About come
+  /// back empty for a private account I may not reach, and must then be
+  /// cleared; current_key_id / last_seen (only known through a shared chat) stay.
+  static Map<String, dynamic> peopleRow(Map<String, dynamic> row, Map<String, dynamic>? old) => {
+        ...row,
+        if (row['can_reach'] == true && row['avatar_path'] == null && old?['avatar_path'] != null) 'avatar_path': old!['avatar_path'],
+        if (row['can_reach'] == true && row['about'] == null && old?['about'] != null) 'about': old!['about'],
+      };
 
   /// Incoming requests still waiting for my answer, newest first.
   static List<ContactRequest> incoming(String me, Iterable<ContactRequest> all) =>

@@ -1,6 +1,6 @@
 // Vayro service worker: offline app shell + CDN module cache.
 // Bump VERSION when you change files so phones pick up the update.
-const VERSION = 'hush-v3.10.0'; // 1.0.14: download page fix, only / is cached as the offline index.html
+const VERSION = 'hush-v3.11.0'; // 1.0.15: private accounts fix (vayro_set_account_type, vayro_people)
 const SHELL = [
   './', './index.html', './privacy.html', './manifest.webmanifest', './config.js',
   './css/app.css',
