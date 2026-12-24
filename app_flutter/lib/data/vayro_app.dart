@@ -1351,6 +1351,15 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
               _events.add(ReactionChanged(del ? p.oldRecord : p.newRecord, del));
             })
         .onPostgresChanges(event: PostgresChangeEvent.insert, schema: 'public', table: 'broadcasts', callback: (_) => loadAnnouncements())
+        // An admin deleted an announcement: drop it at once, then reload.
+        .onPostgresChanges(
+            event: PostgresChangeEvent.delete,
+            schema: 'public',
+            table: 'broadcasts',
+            callback: (p) {
+              removeAnnouncement('${p.oldRecord['id'] ?? ''}');
+              unawaited(loadAnnouncements());
+            })
         .subscribe((status, err) {
       if (status == RealtimeSubscribeStatus.subscribed) {
         realtimeOk = true;
@@ -2066,6 +2075,16 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  /// Removes a deleted announcement from the list and the offline cache.
+  void removeAnnouncement(String id) {
+    if (id.isEmpty) return;
+    final next = withoutAnnouncement(announcements, id);
+    if (next.length == announcements.length) return;
+    announcements = next;
+    unawaited(offline?.write('announcements', announcements));
+    notifyListeners();
+  }
+
   int get announcementsUnread => announcements.where((a) => a['is_read'] != true).length;
 
   Future<void> markAnnouncementsRead() async {
@@ -2175,3 +2194,9 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 }
+
+/// [list] without the announcement whose id is [id] (ids compared as text).
+List<Map<String, dynamic>> withoutAnnouncement(List<Map<String, dynamic>> list, String id) => [
+      for (final a in list)
+        if ('${a['id']}' != id) a,
+    ];

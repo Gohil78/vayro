@@ -586,6 +586,7 @@ Future<void> deleteAccountFlow(BuildContext context) async {
     context: context,
     builder: (c) => StatefulBuilder(
       builder: (c, setS) => AlertDialog(
+        scrollable: true,
         title: Text(t('Delete account and all data?')),
         content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(t('This permanently deletes your profile, your keys, every message you sent, your reactions and all files you uploaded. It cannot be undone. Type DELETE to confirm. · આ પાછું લાવી શકાશે નહીં.')),

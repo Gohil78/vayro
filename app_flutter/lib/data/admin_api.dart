@@ -49,6 +49,7 @@ const adminActions = {
   'unblock': 'Unblocked',
   'delete_user': 'Deleted account',
   'broadcast': 'Sent announcement',
+  'delete_broadcast': 'Deleted announcement',
   'auth_ban': 'Banned login',
   'auth_unban': 'Unbanned login',
 };
@@ -61,7 +62,9 @@ const adminActions = {
   final action = r['action'] as String? ?? '';
   final extra = action == 'broadcast'
       ? '“${d['title']}” → ${d['audience'] == 'all' ? 'all' : '${d['recipients']} user(s)'}'
-      : d['reason'] != null
+      : action == 'delete_broadcast'
+          ? '“${d['title']}”'
+          : d['reason'] != null
           ? 'Reason: ${d['reason']}'
           : d['error'] != null
               ? 'Error: ${d['error']}'
@@ -74,6 +77,20 @@ String pagerText(int offset, int count, int total) => '${offset + 1}–${offset 
 
 /// Icon names the app knows for "Also from YG" (same list as admin.js).
 const ygIcons = ['apps', 'pdf', 'print', 'scan', 'web', 'tools', 'chat', 'photo', 'video', 'music', 'shop', 'money'];
+
+/// SQL file that adds admin_delete_broadcast (owner runs it in Supabase).
+const announcementDeleteSql = 'supabase/migrations/2026-12-23-announcement-delete.sql';
+
+/// Clear text for a refused announcement delete (same wording as js/admin.js).
+String broadcastDeleteError(Object e) {
+  final code = e is PostgrestException ? e.code : null;
+  final msg = e is PostgrestException ? e.message : '$e';
+  if (code == 'PGRST202' || code == '42883' || (RegExp(r'admin_delete_broadcast', caseSensitive: false).hasMatch(msg) && RegExp(r'could not find|does not exist', caseSensitive: false).hasMatch(msg))) {
+    return 'Can’t delete yet: the server needs the update in $announcementDeleteSql (run it in the Supabase SQL editor).';
+  }
+  if (code == '42501') return 'Delete refused: only admins can delete announcements.';
+  return 'Delete failed: $msg';
+}
 
 bool validHttpUrl(String v) => RegExp(r'^https?://', caseSensitive: false).hasMatch(v.trim());
 
@@ -108,11 +125,18 @@ class AdminApi {
   Future<void> broadcast(String title, String body, List<String>? users) =>
       sb.rpc('admin_send_broadcast', params: {'p_title': title, 'p_body': body, 'p_users': users});
 
+  /// Deletes one announcement for everyone (needs $announcementDeleteSql).
+  /// Returns false when it was already gone.
+  Future<bool> deleteBroadcast(String id) async {
+    final r = await sb.rpc('admin_delete_broadcast', params: {'p_id': id});
+    return r != false;
+  }
+
   Future<List<Map<String, dynamic>>> audit() async =>
       (await sb.from('admin_audit').select('id,admin_id,action,target_user,details,created_at').order('created_at', ascending: false).limit(50)).cast<Map<String, dynamic>>();
 
   Future<List<Map<String, dynamic>>> broadcasts() async =>
-      (await sb.from('broadcasts').select('id,title,body,audience,created_at').order('created_at', ascending: false).limit(5)).cast<Map<String, dynamic>>();
+      (await sb.from('broadcasts').select('id,title,body,audience,created_at').order('created_at', ascending: false).limit(20)).cast<Map<String, dynamic>>();
 
   Future<List<Map<String, dynamic>>> ygApps() async =>
       (await sb.from('yg_apps').select('id,name,url,icon,logo_url,sort,enabled').order('sort').order('created_at')).cast<Map<String, dynamic>>();

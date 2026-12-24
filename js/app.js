@@ -17,6 +17,7 @@ import { StatusStore, statusSection, openStatusSheet, ringAvatar, openStatusOf }
 import { cacheGet, cachePut, cacheWipe, packChat, unpackChat, addCachedMsg } from './offline.js';
 import { Contacts } from './privacy.js';
 import { OfficialView, OFFICIAL_ID, officialName, officialAvatar, officialBanner, verifiedBadge } from './official.js';
+import { withoutAnnouncement } from './announce.js';
 
 const root = document.getElementById('app');
 
@@ -556,6 +557,7 @@ class App {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'reactions' }, (p) => this.view?.onReaction(p.eventType, p.eventType === 'DELETE' ? p.old : p.new))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_members', filter: 'user_id=eq.' + this.me.id }, () => this.loadChats())
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'broadcasts' }, () => this.loadAnnouncements(true))
+      .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'broadcasts' }, ({ old }) => this.removeAnnouncement(old?.id))
       .subscribe((status) => { if (status === 'SUBSCRIBED' && this.wasDown) { this.wasDown = false; this.loadChats(); this.view && this.openChat(this.view.chat.id, false); } if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') this.wasDown = true; });
     this.subs.push(ch);
     // chat_prefs / blocks come from the 2026-12-19 SQL. They are on their OWN
@@ -664,6 +666,19 @@ class App {
     if (this.view?.chat.id === OFFICIAL_ID) { this.view.render(); if (fresh.length) this.markAnnouncementsRead(); }
     else if (live && fresh.length) { this.blip(); this.notify(officialName(), fresh[0].title + ': ' + fresh[0].body.slice(0, 80), OFFICIAL_ID); }
     this.renderChatList(); this.updateTitle();
+  }
+  /** An admin deleted an announcement: drop it at once, then reload. */
+  removeAnnouncement(id) {
+    if (id != null) {
+      const next = withoutAnnouncement(this.announcements, id);
+      if (next.length !== this.announcements.length) {
+        this.announcements = next;
+        cachePut(this.me.id, 'announcements', next);
+        if (this.view?.chat.id === OFFICIAL_ID) this.view.render();
+        this.renderChatList(); this.updateTitle();
+      }
+    }
+    this.loadAnnouncements();
   }
   officialUnread() { return this.announcements.filter((a) => !a.is_read).length; }
   async markAnnouncementsRead() {

@@ -56,6 +56,7 @@ Future<void> showSafetyNumber(BuildContext context, String peerId) async {
   await showDialog<void>(
     context: context,
     builder: (c) => AlertDialog(
+      scrollable: true,
       title: Text(t('Encryption & safety number')),
       content: Column(mainAxisSize: MainAxisSize.min, children: [
         Text(t('Messages and calls are end-to-end encrypted. Tap the name for the safety number.')),
