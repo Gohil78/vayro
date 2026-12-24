@@ -323,13 +323,17 @@ class _ChatsTabState extends State<_ChatsTab> {
                 key: const ValueKey('requests-row'),
                 leading: const SizedBox(width: 48, child: Icon(Icons.person_add_alt_1_outlined)),
                 title: Text(t('Requests')),
+                // Sized to its number: a Container with `alignment` grows to the
+                // whole tile width and squeezed "Requests" to a letter per line.
                 trailing: Container(
-                  constraints: const BoxConstraints(minWidth: 22),
-                  height: 22,
+                  constraints: const BoxConstraints(minWidth: 22, minHeight: 22),
                   padding: const EdgeInsets.symmetric(horizontal: 6),
-                  alignment: Alignment.center,
                   decoration: BoxDecoration(color: vc.badge, borderRadius: BorderRadius.circular(11)),
-                  child: Text('${app.incomingRequests.length}', style: TextStyle(color: vc.badgeInk, fontSize: 12, fontWeight: FontWeight.w700)),
+                  child: Center(
+                    widthFactor: 1,
+                    heightFactor: 1,
+                    child: Text('${app.incomingRequests.length}', style: TextStyle(color: vc.badgeInk, fontSize: 12, fontWeight: FontWeight.w700)),
+                  ),
                 ),
                 onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const RequestsScreen())),
               ),

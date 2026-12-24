@@ -6,6 +6,14 @@ current app version (from `app_flutter/pubspec.yaml`) into the GitHub release `l
 and the app shows it under "What's new" when it offers the update.
 Keep the heading format `## X.Y.Z` (the date after it is optional).
 
+## 1.0.16 — 2026-12-24
+
+- Fix: in a group, "Add members" showed its title one letter per line. The sheet now has the title and an Add button with the number of people you picked.
+- Fix: the "Requests" row in Chats had the same squeezed text problem.
+- Requests: the Accept button no longer stretches across the row.
+
+ગુજરાતી: ગ્રુપમાં "સભ્યો ઉમેરો" લખાણ ઊભું (એક એક અક્ષર) દેખાતું હતું તે સુધાર્યું.
+
 ## 1.0.15 — 2026-12-24
 
 - Fix: switching your account to Private (or back to Public) showed an error. It works now, in the app and on the website.

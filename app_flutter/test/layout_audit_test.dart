@@ -14,7 +14,9 @@ import 'package:provider/provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:vayro/calls/call_manager.dart';
 import 'package:vayro/data/admin_api.dart';
+import 'package:vayro/data/group_rules.dart';
 import 'package:vayro/data/models.dart';
+import 'package:vayro/data/privacy.dart';
 import 'package:vayro/data/status_store.dart';
 import 'package:vayro/data/update_checker.dart';
 import 'package:vayro/data/vayro_app.dart';
@@ -71,12 +73,29 @@ class _FakeAdmin extends AdminApi {
 }
 
 late ChatSummary _chat;
+late ChatSummary _group;
+
+/// No server: group members / admin rights come from here.
+class _FakeApp extends VayroApp {
+  _FakeApp(super.sb);
+  @override
+  Future<List<Member>> members(String chatId, {bool fresh = false}) async => [
+        for (final id in ['me', 'p1', 'p2']) Member(id, id == 'me' ? 'admin' : null, profiles[id], null),
+      ];
+  @override
+  Future<GroupMeta?> groupMeta(String chatId) async => const GroupMeta(creator: 'me', admins: {'me', 'p1'}, isAdmin: true);
+}
 
 VayroApp _fakeApp() {
-  final app = VayroApp(_client());
+  final app = _FakeApp(_client());
   app.stage = AppStage.ready;
   app.me = User(id: 'me', appMetadata: const {}, userMetadata: const {}, aud: 'authenticated', email: 'yash@example.com', createdAt: DateTime.utc(2026).toIso8601String());
-  app.profile = Profile({'id': 'me', 'username': 'yash', 'display_name': 'Yash Gohil', 'about': 'Hey there! I am using Vayro.'});
+  app.profile = Profile({'id': 'me', 'username': 'yash', 'display_name': 'Yash Gohil', 'about': 'Hey there! I am using Vayro.', 'account_type': 'private'});
+  app.profiles['p4'] = Profile({'id': 'p4', 'username': 'kiran_long_username_here', 'display_name': 'Kiran Bhai with a long name', 'account_type': 'public', 'can_reach': true});
+  app.contactRequests.addAll([
+    ContactRequest({'id': 'r1', 'from_user': 'p4', 'to_user': 'me', 'status': 'pending', 'created_at': DateTime.now().toIso8601String()}),
+    ContactRequest({'id': 'r2', 'from_user': 'me', 'to_user': 'p2', 'status': 'pending', 'created_at': DateTime.now().toIso8601String()}),
+  ]);
   final now = DateTime.now();
   app.profiles['p1'] = Profile({'id': 'p1', 'username': 'ravi', 'display_name': 'Ravi Patel with a very long display name'});
   app.profiles['p2'] = Profile({'id': 'p2', 'username': 'mira', 'display_name': 'Mira'});
@@ -85,6 +104,7 @@ VayroApp _fakeApp() {
   app.chats['c3'] = ChatSummary(id: 'c3', isGroup: false, peerId: 'p2', lastMessageAt: now.subtract(const Duration(days: 30)));
   app.chatsLoaded = true;
   _chat = app.chats['c1']!;
+  _group = app.chats['c2']!;
   app.announcements = [
     {'id': 'b1', 'title': 'Welcome', 'body': 'Hello from the team', 'created_at': now.toIso8601String(), 'is_read': false},
   ];
@@ -94,7 +114,7 @@ VayroApp _fakeApp() {
 /// Layout errors (overflow, unbounded sizes, ...) reported while drawing.
 List<String> _layoutErrors(List<FlutterErrorDetails> errs) => [
       for (final e in errs)
-        if (RegExp(r'overflow|RenderBox was not laid out|unbounded|Incorrect use of ParentDataWidget|BoxConstraints forces an infinite', caseSensitive: false).hasMatch(e.exceptionAsString())) e.exceptionAsString().split('\n').first,
+        if (RegExp(r'overflow|consumes the entire tile width|RenderBox was not laid out|unbounded|Incorrect use of ParentDataWidget|BoxConstraints forces an infinite', caseSensitive: false).hasMatch(e.exceptionAsString())) e.exceptionAsString().split('\n').first,
     ];
 
 /// Two text fields must never overlap: checks every pair of visible fields
@@ -152,6 +172,22 @@ List<String> _tightGaps(WidgetTester tester) {
       if (gap < 8) out.add('gap ${gap.toStringAsFixed(1)} px between $a and $b');
       break;
     }
+  }
+  return out;
+}
+
+/// Text squeezed into a sliver so it wraps one or two letters per line
+/// (the "Add members" bug in 1.0.13): a label of 4+ characters whose box is
+/// narrower than two letters but taller than three lines.
+List<String> _squeezedTexts(WidgetTester tester) {
+  final out = <String>[];
+  for (final e in find.byType(RichText).evaluate()) {
+    final ro = e.renderObject;
+    if (ro is! RenderParagraph || !ro.attached || !ro.hasSize) continue;
+    final text = ro.text.toPlainText().trim();
+    if (text.runes.length < 4) continue;
+    final fs = (ro.text.style?.fontSize ?? 14) * ro.textScaler.scale(1);
+    if (ro.size.width < fs * 2 && ro.size.height > fs * 3.5) out.add('"$text" is ${ro.size.width.toStringAsFixed(0)}x${ro.size.height.toStringAsFixed(0)} px');
   }
   return out;
 }
@@ -219,6 +255,32 @@ void main() {
     await _loadFonts();
   });
 
+  testWidgets('squeeze check catches the 1.0.13 "Add members" header', (tester) async {
+    tester.view.physicalSize = const Size(360, 740) * 2;
+    tester.view.devicePixelRatio = 2;
+    addTearDown(tester.view.reset);
+    // The old sheet header: the theme's full-width FilledButton as a trailing.
+    await tester.pumpWidget(MaterialApp(
+      theme: vayroLight,
+      home: Scaffold(body: ListTile(title: const Text('Add members'), trailing: FilledButton(onPressed: () {}, child: const Text('Add')))),
+    ));
+    final errs = <Object>[];
+    while (true) {
+      final e = tester.takeException();
+      if (e == null) break;
+      errs.add(e);
+    }
+    expect(errs.isNotEmpty || _squeezedTexts(tester).isNotEmpty, isTrue);
+    // The fix: a compact button keeps the title on one line.
+    await tester.pumpWidget(MaterialApp(
+      theme: vayroLight,
+      home: Scaffold(body: ListTile(title: const Text('Add members'), trailing: FilledButton(style: compactFilledStyle(), onPressed: () {}, child: const Text('Add')))),
+    ));
+    expect(tester.takeException(), isNull);
+    expect(_squeezedTexts(tester), isEmpty);
+    expect(tester.getSize(find.text('Add members')).height, lessThan(30));
+  });
+
   final screens = <_Screen>[
     (name: 'admin', build: () => AdminPanel(api: _FakeAdmin(), myId: 'me'), act: null, scroll: true),
     (
@@ -274,6 +336,13 @@ void main() {
     (name: 'chat', build: () => ChatScreen(chat: _chat), act: null, scroll: false),
     (name: 'profile', build: () => const ProfileScreen(uid: 'p1'), act: null, scroll: true),
     (name: 'hidden_chats', build: () => const HiddenChatsScreen(), act: null, scroll: false),
+    (name: 'group_info', build: () => GroupInfoScreen(chat: _group), act: null, scroll: true),
+    (
+      name: 'add_members_sheet',
+      build: () => const Scaffold(body: AddMembersSheet(options: ['p1', 'p2', 'p4'])),
+      act: (t) async => t.tap(find.byType(Checkbox).first),
+      scroll: false,
+    ),
   ];
 
   for (final s in screens) {
@@ -306,6 +375,7 @@ void main() {
               final overlaps = <String>[], gaps = <String>[];
               overlaps.addAll(_overlaps(tester));
               gaps.addAll(_tightGaps(tester));
+              final squeezed = _squeezedTexts(tester);
               await _shot(tester, key, label);
               if (s.scroll) {
                 // walk down the page: every part must lay out cleanly
@@ -326,6 +396,7 @@ void main() {
               expect(_layoutErrors(errs), isEmpty, reason: 'layout errors on $label');
               expect(overlaps.toSet(), isEmpty, reason: 'overlapping widgets on $label');
               expect(gaps.toSet(), isEmpty, reason: 'fields/buttons closer than 8 px on $label');
+              expect(squeezed, isEmpty, reason: 'text squeezed to a letter per line on $label');
             } finally {
               FlutterError.onError = prev;
               await tester.pumpWidget(const SizedBox.shrink());

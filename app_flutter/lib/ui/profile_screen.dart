@@ -304,6 +304,62 @@ class _NetPhoto extends StatelessWidget {
       );
 }
 
+/// "Add members" bottom sheet: a header with the title (one line, never
+/// squeezed) and the Add button with the count, then the people to pick.
+/// Pops with the picked ids.
+class AddMembersSheet extends StatefulWidget {
+  const AddMembersSheet({super.key, required this.options});
+  final List<String> options;
+  @override
+  State<AddMembersSheet> createState() => _AddMembersSheetState();
+}
+
+class _AddMembersSheetState extends State<AddMembersSheet> {
+  final Set<String> _picked = {};
+
+  @override
+  Widget build(BuildContext context) {
+    final app = context.watch<VayroApp>();
+    final vc = context.vc;
+    return SafeArea(
+      child: SizedBox(
+        height: MediaQuery.sizeOf(context).height * .7,
+        child: Column(children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 16, 8),
+            child: Row(children: [
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                  Text(t('Add members'), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+                  if (_picked.isNotEmpty) Text(t('{n} selected', {'n': _picked.length}), style: TextStyle(color: vc.muted, fontSize: 13)),
+                ]),
+              ),
+              const SizedBox(width: 12),
+              FilledButton(
+                key: const ValueKey('add-members-ok'),
+                style: compactFilledStyle(),
+                onPressed: _picked.isEmpty ? null : () => Navigator.pop(context, _picked),
+                child: Text(t('Add')),
+              ),
+            ]),
+          ),
+          Expanded(
+            child: ListView(children: [
+              for (final id in widget.options)
+                CheckboxListTile(
+                  value: _picked.contains(id),
+                  onChanged: (v) => setState(() => v == true ? _picked.add(id) : _picked.remove(id)),
+                  secondary: Avatar(name: app.nameOf(id), url: app.avatarUrl(app.profiles[id]), id: id, size: 40),
+                  title: Text(app.nameOf(id), maxLines: 1, overflow: TextOverflow.ellipsis),
+                ),
+            ]),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
 /// Group info like WhatsApp: members with Admin badges, and (when the
 /// server has the 2026-12-22 SQL) Add members for admins, tap a member for
 /// Message / View / Make group admin / Dismiss as admin / Remove, and Exit group.
@@ -378,36 +434,13 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
       toast(context, t('Everyone you chat with is already in this group'));
       return;
     }
-    final picked = <String>{};
-    final ok = await showModalBottomSheet<bool>(
+    final picked = await showModalBottomSheet<Set<String>>(
       context: context,
       isScrollControlled: true,
-      builder: (c) => StatefulBuilder(
-        builder: (c, set) => SafeArea(
-          child: SizedBox(
-            height: MediaQuery.sizeOf(c).height * .7,
-            child: Column(children: [
-              ListTile(
-                title: Text(t('Add members'), style: const TextStyle(fontWeight: FontWeight.w600)),
-                trailing: FilledButton(onPressed: picked.isEmpty ? null : () => Navigator.pop(c, true), child: Text(t('Add'))),
-              ),
-              Expanded(
-                child: ListView(children: [
-                  for (final id in options)
-                    CheckboxListTile(
-                      value: picked.contains(id),
-                      onChanged: (v) => set(() => v == true ? picked.add(id) : picked.remove(id)),
-                      secondary: Avatar(name: app.nameOf(id), url: app.avatarUrl(app.profiles[id]), id: id, size: 40),
-                      title: Text(app.nameOf(id)),
-                    ),
-                ]),
-              ),
-            ]),
-          ),
-        ),
-      ),
+      showDragHandle: true,
+      builder: (c) => AddMembersSheet(options: options),
     );
-    if (ok == true && picked.isNotEmpty) await _run(() => app.groupAdd(widget.chat.id, picked.toList()), done: t('Added'));
+    if (picked != null && picked.isNotEmpty) await _run(() => app.groupAdd(widget.chat.id, picked.toList()), done: t('Added'));
   }
 
   Future<void> _memberMenu(Member m) async {

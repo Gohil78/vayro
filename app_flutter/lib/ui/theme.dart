@@ -166,3 +166,13 @@ ThemeData _build(Brightness b) {
 
 final vayroDark = _build(Brightness.dark);
 final vayroLight = _build(Brightness.light);
+
+/// A FilledButton that sits in a row (ListTile trailing, a header next to a
+/// title). The theme's FilledButton is full width (minimumSize
+/// Size.fromHeight(48)); used as a ListTile trailing that took the whole row
+/// and squeezed the title to one letter per line ("Add members" vertical).
+ButtonStyle compactFilledStyle() => FilledButton.styleFrom(
+      minimumSize: const Size(72, 40),
+      padding: const EdgeInsets.symmetric(horizontal: 18),
+      visualDensity: VisualDensity.compact,
+    );

@@ -85,7 +85,7 @@ class _RequestsScreenState extends State<RequestsScreen> {
                   : Row(mainAxisSize: MainAxisSize.min, children: [
                       TextButton(onPressed: () => _answer(r, false), child: Text(t('Decline'), style: TextStyle(color: vc.danger))),
                       const SizedBox(width: 4),
-                      FilledButton(onPressed: () => _answer(r, true), child: Text(t('Accept'))),
+                      FilledButton(style: compactFilledStyle(), onPressed: () => _answer(r, true), child: Text(t('Accept'))),
                     ]),
             ),
           if (sent.isNotEmpty) head(t('Sent')),
