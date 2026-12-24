@@ -23,17 +23,33 @@ import '../config.dart';
 
 /// A newer release than the installed app.
 class UpdateInfo {
-  const UpdateInfo({required this.version, required this.notes, required this.apkUrl, this.pageUrl});
+  const UpdateInfo({required this.version, required this.notes, required this.apkUrl, this.pageUrl, this.size});
   final String version;
   final String notes;
   final String apkUrl;
   final String? pageUrl;
 
-  Map<String, dynamic> toJson() => {'version': version, 'notes': notes, 'apk': apkUrl, 'page': pageUrl};
+  /// Size of vayro.apk in bytes from the release (to spot a cut-off download).
+  final int? size;
+
+  Map<String, dynamic> toJson() => {'version': version, 'notes': notes, 'apk': apkUrl, 'page': pageUrl, 'size': size};
   static UpdateInfo? fromJson(Object? j) {
     if (j is! Map || j['version'] is! String || j['apk'] is! String) return null;
-    return UpdateInfo(version: j['version'] as String, notes: (j['notes'] as String?) ?? '', apkUrl: j['apk'] as String, pageUrl: j['page'] as String?);
+    return UpdateInfo(version: j['version'] as String, notes: (j['notes'] as String?) ?? '', apkUrl: j['apk'] as String, pageUrl: j['page'] as String?, size: (j['size'] as num?)?.toInt());
   }
+}
+
+/// A downloaded APK is complete: a zip ("PK\x03\x04" at the start) with
+/// exactly the byte count GitHub / the server announced. An HTML error page or
+/// a download cut off half-way would make Android say "package appears to be
+/// invalid", so the app never opens such a file.
+bool apkLooksComplete({required List<int> head, required int got, int? contentLength, int? releaseSize}) {
+  if (head.length < 4 || head[0] != 0x50 || head[1] != 0x4B || head[2] != 0x03 || head[3] != 0x04) return false;
+  if (contentLength != null && contentLength > 0) return got == contentLength;
+  // No Content-Length: compare with the release's size (the same URL always
+  // serves the newest APK, so the server's own length wins when it has one).
+  if (releaseSize != null && releaseSize > 0 && got != releaseSize) return false;
+  return got > 0;
 }
 
 /// "1.0.6" → [1, 0, 6]; also finds it inside "Vayro Android 1.0.6" or "v1.0.6+100123".
@@ -79,11 +95,15 @@ UpdateInfo? updateFromRelease(Map<String, dynamic> j) {
   final version = parseVersion(name) ?? parseVersion(j['tag_name'] as String?);
   if (version == null) return null;
   String? apk;
+  int? size;
   for (final a in (j['assets'] as List?) ?? const []) {
-    if (a is Map && a['name'] == VayroConfig.updateApkName && a['browser_download_url'] is String) apk = a['browser_download_url'] as String;
+    if (a is Map && a['name'] == VayroConfig.updateApkName && a['browser_download_url'] is String) {
+      apk = a['browser_download_url'] as String;
+      size = (a['size'] as num?)?.toInt();
+    }
   }
   if (apk == null) return null;
-  return UpdateInfo(version: version.join('.'), notes: releaseNotes(j['body'] as String?), apkUrl: apk, pageUrl: j['html_url'] as String?);
+  return UpdateInfo(version: version.join('.'), notes: releaseNotes(j['body'] as String?), apkUrl: apk, pageUrl: j['html_url'] as String?, size: size);
 }
 
 enum UpdateState { idle, checking, downloading, failed }
@@ -180,11 +200,13 @@ class UpdateChecker extends ChangeNotifier {
       final file = File('${dir.path}/vayro-update.apk');
       final res = await client.send(http.Request('GET', Uri.parse(u.apkUrl))).timeout(const Duration(seconds: 30));
       if (res.statusCode != 200) throw HttpException('HTTP ${res.statusCode}');
-      final total = res.contentLength ?? 0;
+      final total = res.contentLength ?? u.size ?? 0;
       var got = 0;
+      final head = <int>[];
       final sink = file.openWrite();
       try {
         await for (final chunk in res.stream.timeout(const Duration(seconds: 60))) {
+          if (head.length < 4) head.addAll(chunk.take(4 - head.length));
           sink.add(chunk);
           got += chunk.length;
           if (total > 0) {
@@ -198,7 +220,12 @@ class UpdateChecker extends ChangeNotifier {
       } finally {
         await sink.close();
       }
-      if (total > 0 && got != total) throw const HttpException('incomplete');
+      if (!apkLooksComplete(head: head, got: got, contentLength: res.contentLength, releaseSize: u.size)) {
+        try {
+          await file.delete();
+        } catch (_) {}
+        throw const HttpException('incomplete');
+      }
       state = UpdateState.idle;
       progress = null;
       notifyListeners();

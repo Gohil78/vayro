@@ -36,7 +36,7 @@ class VayroConfig {
   /// main (title "Vayro Android X.Y.Z", notes = what's new, asset vayro.apk).
   static const updateReleaseApi = 'https://api.github.com/repos/Gohil78/vayro/releases/tags/latest';
   static const updateApkName = 'vayro.apk';
-  static const updateApkUrl = 'https://github.com/Gohil78/vayro/releases/latest/download/vayro.apk';
+  static const updateApkUrl = 'https://github.com/Gohil78/vayro/releases/download/latest/vayro.apk';
 
   // ------------------------------------------------------------------
   // "Also from YG" (bottom of the You tab).

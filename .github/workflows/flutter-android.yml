@@ -16,12 +16,14 @@ on:
       - 'app_flutter/**'
       - 'CHANGELOG.md'
       - '.github/workflows/flutter-android.yml'
+      - '.github/scripts/**'
   pull_request:
     branches: [main]
     paths:
       - 'app_flutter/**'
       - 'CHANGELOG.md'
       - '.github/workflows/flutter-android.yml'
+      - '.github/scripts/**'
   workflow_dispatch:
     inputs:
       publish:
@@ -127,7 +129,8 @@ jobs:
           flutter build apk --config-only --release --build-number="$VERSION_CODE" --build-name="$VERSION_NAME"
           cd android
           chmod +x gradlew
-          ./gradlew --no-daemon assembleRelease
+          # Phones only: 32-bit and 64-bit ARM (no x86_64), see build.gradle.kts.
+          ./gradlew --no-daemon assembleRelease -Ptarget-platform=android-arm,android-arm64
           ls -la ../build/app/outputs/apk/release/
 
       - name: Collect APK
@@ -136,7 +139,9 @@ jobs:
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           if [ "$SIGNED" = "true" ]; then
             cp "$OUT/app-release.apk" ../vayro.apk
-            "$BT/apksigner" verify --verbose --print-certs ../vayro.apk
+            # Same checks a phone makes (zip, v1+v2 signature, manifest, size).
+            bash ../.github/scripts/verify-apk.sh ../vayro.apk
+            echo "APK_SHA256=$(sha256sum ../vayro.apk | cut -d' ' -f1)" >> "$GITHUB_ENV"
           else
             # No signing secrets: zipalign the unsigned APK so it can be signed offline.
             "$BT/zipalign" -P 16 -f 4 "$OUT/app-release-unsigned.apk" ../vayro-unsigned.apk
@@ -184,4 +189,29 @@ jobs:
           else
             gh release create latest --target "${GITHUB_SHA}" --title "Vayro Android ${VERSION_NAME}" --notes-file "$NOTES_FILE" --latest
           fi
-          gh release upload latest vayro.apk --clobber
+          # Upload under a temporary name first, then swap: `--clobber` deleted the
+          # old vayro.apk before the 100 MB upload, so for minutes downloads got
+          # a 404 or were cut off mid-way (a broken file "appears to be invalid").
+          cp vayro.apk vayro-next.apk
+          gh release upload latest vayro-next.apk --clobber
+          ASSETS=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/latest" --jq '.assets[] | "\(.id) \(.name)"')
+          NEXT_ID=$(echo "$ASSETS" | awk '$2=="vayro-next.apk"{print $1}')
+          OLD_ID=$(echo "$ASSETS" | awk '$2=="vayro.apk"{print $1}')
+          if [ -n "$OLD_ID" ]; then gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${OLD_ID}"; fi
+          gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/assets/${NEXT_ID}" -f name=vayro.apk >/dev/null
+
+      - name: Verify the published APK (what download.html and the app download)
+        if: env.SIGNED == 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.publish))
+        working-directory: .
+        run: |
+          set -e
+          sleep 5
+          for URL in https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/vayro.apk https://github.com/${GITHUB_REPOSITORY}/releases/download/latest/vayro.apk; do
+            echo "== $URL"
+            rm -f published.apk
+            for i in 1 2 3 4 5; do
+              curl -fsSL --retry 3 -o published.apk -w "HTTP %{http_code}, %{size_download} bytes, %{content_type}\n" "$URL" && break
+              sleep 10
+            done
+            bash .github/scripts/verify-apk.sh published.apk "$APK_SHA256"
+          done

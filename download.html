@@ -37,11 +37,11 @@
     <h1>Vayro for Android</h1>
     <p class="sub">Private, end-to-end encrypted chat with voice and video calls.</p>
 
-    <a class="btn" href="https://github.com/Gohil78/vayro/releases/latest/download/vayro.apk" download>
+    <a class="btn" id="dl" href="https://github.com/Gohil78/vayro/releases/download/latest/vayro.apk" rel="noopener">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>
       Download for Android
     </a>
-    <p class="meta">Free · vayro.apk · Android 8.0 or newer</p>
+    <p class="meta" id="meta">Free · vayro.apk · Android 7.0 or newer</p>
 
     <section class="card">
       <h2>How to install</h2>
@@ -50,6 +50,15 @@
         <li>Open the downloaded <b>vayro.apk</b> (from the notification or your Downloads folder).</li>
         <li>If asked, allow <b>Install unknown apps</b> for your browser or file manager, then go back.</li>
         <li>Tap <b>Install</b>, then <b>Open</b>. Sign in with your Vayro account.</li>
+      </ol>
+    </section>
+
+    <section class="card">
+      <h2>"App not installed" or "package appears to be invalid"?</h2>
+      <ol>
+        <li>Delete every old <b>vayro.apk</b> / <b>vayro (1).apk</b> from your Downloads folder, then download again and open the newest file. A download that stopped half-way cannot be installed.</li>
+        <li>Wait until the download says it is complete before opening it (the file is about the size shown above).</li>
+        <li>If an older Vayro app from a different build is on the phone, uninstall it first, then install.</li>
       </ol>
     </section>
 
@@ -65,5 +74,18 @@
 
     <footer>Not on Google Play yet. Vayro is installed directly from this page.</footer>
   </main>
+  <script>
+    // Show the version and size of the file this button downloads (GitHub API;
+    // nothing changes when it is offline or rate-limited).
+    fetch('https://api.github.com/repos/Gohil78/vayro/releases/tags/latest', { headers: { Accept: 'application/vnd.github+json' } })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        const a = j && (j.assets || []).find((x) => x.name === 'vayro.apk');
+        if (!a) return;
+        const v = (/(\d+\.\d+\.\d+)/.exec(j.name || '') || [])[1];
+        document.getElementById('meta').textContent = 'Free · vayro.apk' + (v ? ' ' + v : '') + ' · ' + Math.round(a.size / 1048576) + ' MB · Android 7.0 or newer';
+      })
+      .catch(() => {});
+  </script>
 </body>
 </html>
