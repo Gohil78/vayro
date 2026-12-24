@@ -139,11 +139,27 @@ jobs:
           ls -la ../build/app/outputs/apk/release/
 
       - name: Collect APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           OUT=build/app/outputs/apk/release
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           if [ "$SIGNED" = "true" ]; then
-            cp "$OUT/app-release.apk" ../vayro.apk
+            # Re-sign with the SAME key using every scheme: v1 (JAR) + v2 + v3.
+            # Gradle drops v1 when minSdk >= 24, but some installers / file
+            # managers still read it on a fresh install from the Downloads folder.
+            if [ "$HAS_KEYSTORE" = "true" ]; then
+              KS="$ANDROID_KEYSTORE_FILE"; export KSP="$KEYSTORE_PASSWORD" KP="$KEY_PASSWORD"; ALIAS="$KEY_ALIAS"
+            else
+              P=android/ci-signing/signing.properties
+              prop() { sed -n "s/^$1=//p" "$P" | tr -d '\r'; }
+              KS="android/ci-signing/$(prop storeFile)"; export KSP="$(prop storePassword)" KP="$(prop keyPassword)"; ALIAS="$(prop keyAlias)"
+            fi
+            "$BT/apksigner" sign --ks "$KS" --ks-pass env:KSP --ks-key-alias "$ALIAS" --key-pass env:KP \
+              --min-sdk-version 24 --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
+              --out ../vayro.apk "$OUT/app-release.apk"
             # Same checks a phone makes (zip, v1+v2 signature, manifest, size).
             bash ../.github/scripts/verify-apk.sh ../vayro.apk
             echo "APK_SHA256=$(sha256sum ../vayro.apk | cut -d' ' -f1)" >> "$GITHUB_ENV"
