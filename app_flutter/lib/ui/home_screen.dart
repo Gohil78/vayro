@@ -38,6 +38,7 @@ class _HomeScreenState extends State<HomeScreen> {
   int _tab = 2; // Chats
   late final VayroApp _app;
   final _chatsKey = GlobalKey<_ChatsTabState>();
+  Timer? _whatsNewTimer;
 
   @override
   void initState() {
@@ -47,7 +48,8 @@ class _HomeScreenState extends State<HomeScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _openPending();
       // After an update: the new version's "What's new", once.
-      Future<void>.delayed(const Duration(milliseconds: 900), () {
+      if (!mounted) return;
+      _whatsNewTimer = Timer(const Duration(milliseconds: 900), () {
         if (mounted) unawaited(maybeShowWhatsNew(context));
       });
     });
@@ -55,6 +57,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
+    _whatsNewTimer?.cancel();
     _app.pendingOpen.removeListener(_openPending);
     super.dispose();
   }
