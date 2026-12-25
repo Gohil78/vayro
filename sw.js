@@ -1,6 +1,6 @@
 // Vayro service worker: offline app shell + CDN module cache.
 // Bump VERSION when you change files so phones pick up the update.
-const VERSION = 'hush-v3.11.0'; // 1.0.15: private accounts fix (vayro_set_account_type, vayro_people)
+const VERSION = 'hush-v3.12.0'; // 1.0.18: new soft icons (coral bubble on #E8E6E3)
 const SHELL = [
   './', './index.html', './privacy.html', './manifest.webmanifest', './config.js',
   './css/app.css',

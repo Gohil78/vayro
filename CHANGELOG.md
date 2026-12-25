@@ -9,6 +9,17 @@ After editing, run `node scripts/gen-whats-new.mjs`: it writes the app's "What's
 sheet (`app_flutter/assets/whats_new.json`) and the "What's new" section of README.md
 (CI fails when they are out of date).
 
+## 1.0.18 — 2026-12-25
+
+- New look: the whole app now uses a soft design. Warm grey pages, raised cards and buttons, pressed-in search and message fields, and a coral accent. Light and dark mode both have it.
+- Chats, the chat screen (bubbles, header, message bar), Updates, Calls, You, settings pages, sheets, dialogs, the sign-in screen and the call screen were all redone in this style.
+- The tab bar is now Chats, Updates, Calls, You, with a glass bar and a coral active tab. New chat, Add status and New call are round buttons at the top.
+- Calls: new All / Missed switch.
+- Requests (private accounts) now look like the website: photo, name and @username with Decline and Accept on one line.
+- New app icon and website icons in the same colours.
+
+ગુજરાતી: ઍપનો નવો નરમ (soft) દેખાવ, નવું આઇકન, અને Requests હવે વેબસાઇટ જેવી દેખાય છે.
+
 ## 1.0.17 — 2026-12-24
 
 - New: after an update, Vayro shows "What's new" once with the list of changes. You can open it again any time from You → Help and feedback → What's new.

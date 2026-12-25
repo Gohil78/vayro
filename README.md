@@ -14,6 +14,17 @@ It is plain HTML, CSS and JavaScript, with **no build step**.
 <!-- WHATS-NEW:START (generated from CHANGELOG.md by scripts/gen-whats-new.mjs) -->
 ## What's new
 
+### 1.0.18 — 2026-12-25
+
+- New look: the whole app now uses a soft design. Warm grey pages, raised cards and buttons, pressed-in search and message fields, and a coral accent. Light and dark mode both have it.
+- Chats, the chat screen (bubbles, header, message bar), Updates, Calls, You, settings pages, sheets, dialogs, the sign-in screen and the call screen were all redone in this style.
+- The tab bar is now Chats, Updates, Calls, You, with a glass bar and a coral active tab. New chat, Add status and New call are round buttons at the top.
+- Calls: new All / Missed switch.
+- Requests (private accounts) now look like the website: photo, name and @username with Decline and Accept on one line.
+- New app icon and website icons in the same colours.
+
+ગુજરાતી: ઍપનો નવો નરમ (soft) દેખાવ, નવું આઇકન, અને Requests હવે વેબસાઇટ જેવી દેખાય છે.
+
 ### 1.0.17 — 2026-12-24
 
 - New: after an update, Vayro shows "What's new" once with the list of changes. You can open it again any time from You → Help and feedback → What's new.
@@ -76,16 +87,6 @@ It is plain HTML, CSS and JavaScript, with **no build step**.
 - Website: the same Account privacy setting, Requests and "Request sent".
 
 ગુજરાતી: હવે એકાઉન્ટ ખાનગી કરી શકો છો — નવા લોકો પહેલા વિનંતી મોકલશે, તમે સ્વીકારો પછી જ ફોટો, About અને સ્ટેટસ દેખાશે.
-
-### 1.0.10 — 2026-12-23
-
-- Sign in with an email code: tap "Email code", type the code from your email, done — no password needed (same as the website).
-- Status videos play inside the status viewer; hold to pause, swipe left or right for the next or previous status.
-- Photo and video statuses post in the background with a progress ring on My status; if it fails, tap Retry.
-- Website: status uploads in the background with Retry, swipe in the status viewer.
-- Ready for private accounts (comes in the next version once the server update runs).
-
-ગુજરાતી: ઇમેઇલ કોડથી સાઇન ઇન; સ્ટેટસ વિડિયો વ્યૂઅરમાં ચાલે છે; ફોટો/વિડિયો સ્ટેટસ પાછળથી અપલોડ થાય છે અને નિષ્ફળ જાય તો ફરી પ્રયાસ કરો.
 
 Older versions: [CHANGELOG.md](CHANGELOG.md).
 <!-- WHATS-NEW:END -->
