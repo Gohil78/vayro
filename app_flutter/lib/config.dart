@@ -36,6 +36,9 @@ class VayroConfig {
   /// main (title "Vayro Android X.Y.Z", notes = what's new, asset vayro.apk).
   static const updateReleaseApi = 'https://api.github.com/repos/Gohil78/vayro/releases/tags/latest';
   static const updateApkName = 'vayro.apk';
+  /// What's new of every version (CHANGELOG.md → whats_new.json on main), so
+  /// the update card lists all versions since the installed one (1.0.19).
+  static const whatsNewUrl = 'https://raw.githubusercontent.com/Gohil78/vayro/main/app_flutter/assets/whats_new.json';
   static const updateApkUrl = 'https://github.com/Gohil78/vayro/releases/download/latest/vayro.apk';
 
   // ------------------------------------------------------------------

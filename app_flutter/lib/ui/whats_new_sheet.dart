@@ -9,13 +9,33 @@ import 'theme.dart';
 
 /// Bottom sheet with the installed version's "What's new" list.
 class WhatsNewSheet extends StatelessWidget {
-  const WhatsNewSheet({super.key, required this.entry});
+  const WhatsNewSheet({super.key, required this.entry, this.more = const []});
   final WhatsNewEntry entry;
+
+  /// Older versions the user skipped (1.0.19), newest first, shown under
+  /// [entry] with their own version line.
+  final List<WhatsNewEntry> more;
+
+  Widget _items(BuildContext context, WhatsNewEntry e) {
+    final vc = context.vc;
+    final gu = I18n.lang.value == 'gu' && (e.gu ?? '').isNotEmpty;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (gu) Padding(padding: const EdgeInsets.only(bottom: 12), child: Text(e.gu!, style: const TextStyle(fontSize: 15.5, height: 1.4, fontWeight: FontWeight.w500))),
+      for (final it in e.items)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Padding(padding: const EdgeInsets.only(top: 7), child: Container(width: 6, height: 6, decoration: BoxDecoration(color: vc.accent, shape: BoxShape.circle))),
+            const SizedBox(width: 12),
+            Expanded(child: Text(it, style: const TextStyle(fontSize: 15, height: 1.4))),
+          ]),
+        ),
+    ]);
+  }
 
   @override
   Widget build(BuildContext context) {
     final vc = context.vc;
-    final gu = I18n.lang.value == 'gu' && (entry.gu ?? '').isNotEmpty;
     return SafeArea(
       child: ConstrainedBox(
         constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .8),
@@ -40,17 +60,14 @@ class WhatsNewSheet extends StatelessWidget {
           ),
           Flexible(
             child: ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(24, 0, 24, 8), children: [
-              if (gu)
-                Padding(padding: const EdgeInsets.only(bottom: 12), child: Text(entry.gu!, style: const TextStyle(fontSize: 15.5, height: 1.4, fontWeight: FontWeight.w500))),
-              for (final it in entry.items)
+              _items(context, entry),
+              for (final e in more) ...[
                 Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Padding(padding: const EdgeInsets.only(top: 7), child: Container(width: 6, height: 6, decoration: BoxDecoration(color: vc.accent, shape: BoxShape.circle))),
-                    const SizedBox(width: 12),
-                    Expanded(child: Text(it, style: const TextStyle(fontSize: 15, height: 1.4))),
-                  ]),
+                  padding: const EdgeInsets.only(top: 8, bottom: 10),
+                  child: Text('Vayro ${t('Version {v}', {'v': e.version})}', style: TextStyle(color: vc.muted, fontSize: 13, fontWeight: FontWeight.w700)),
                 ),
+                _items(context, e),
+              ],
             ]),
           ),
           Padding(
@@ -63,11 +80,11 @@ class WhatsNewSheet extends StatelessWidget {
   }
 }
 
-Future<void> showWhatsNew(BuildContext context, WhatsNewEntry entry) => showModalBottomSheet<void>(
+Future<void> showWhatsNew(BuildContext context, WhatsNewEntry entry, {List<WhatsNewEntry> more = const []}) => showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (_) => WhatsNewSheet(entry: entry),
+      builder: (_) => WhatsNewSheet(entry: entry, more: more),
     );
 
 /// Once per version, after an update: called when Home opens.
@@ -80,7 +97,10 @@ Future<void> maybeShowWhatsNew(BuildContext context) async {
   if (!context.mounted) return;
   if (!WhatsNew.shouldShow(installed: installed, lastSeen: seen, signedIn: app.me != null, entry: entry)) return;
   await WhatsNew.markSeen(installed!);
-  if (context.mounted) await showWhatsNew(context, entry!);
+  // Skipped versions too: everything after the last notes they saw.
+  final since = WhatsNew.entriesBetween(all, after: seen, upTo: installed);
+  final more = since.where((e) => e.version != entry!.version).toList();
+  if (context.mounted) await showWhatsNew(context, entry!, more: more);
 }
 
 /// Help → What's new (any time).

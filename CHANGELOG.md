@@ -9,6 +9,17 @@ After editing, run `node scripts/gen-whats-new.mjs`: it writes the app's "What's
 sheet (`app_flutter/assets/whats_new.json`) and the "What's new" section of README.md
 (CI fails when they are out of date).
 
+## 1.0.19 — 2026-12-25
+
+- Hidden chats open fast: the right PIN or password no longer takes seconds to check, and it opens instantly again while the app stays open. The lock is as strong as before.
+- New chat requests show up at once, without leaving the app and coming back.
+- Private accounts get a notification when someone sends them a request. Tap it to open Requests.
+- New chat search: a private account shows a "Send request" button, then "Requested" until they answer. Public accounts show a chat button.
+- The tab bar is clear liquid glass now: no blur, a curved glass edge and highlight, and your chats stay visible behind it.
+- Updates: if you skipped versions, the update goes straight to the newest one, and What's new lists every version since yours.
+
+ગુજરાતી: છુપી ચેટ હવે ઝડપથી ખૂલે છે, નવી વિનંતીઓ તરત દેખાય છે અને તેની સૂચના આવે છે, ખાનગી એકાઉન્ટ માટે "વિનંતી મોકલો" બટન, નવો પારદર્શક ટૅબ બાર, અને અપડેટ સીધું નવી આવૃત્તિ પર જાય છે.
+
 ## 1.0.18 — 2026-12-25
 
 - New look: the whole app now uses a soft design. Warm grey pages, raised cards and buttons, pressed-in search and message fields, and a coral accent. Light and dark mode both have it.

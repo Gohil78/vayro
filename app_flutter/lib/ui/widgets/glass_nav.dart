@@ -1,5 +1,4 @@
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -106,25 +105,16 @@ class _GlassNavBarState extends State<GlassNavBar> with SingleTickerProviderStat
 
     return Padding(
       padding: EdgeInsets.fromLTRB(14, 0, 14, bottom > 0 ? bottom : 12),
-      // Liquid glass bar of the reference: a clear tint over a light blur,
-      // bright rims, and a soft drop shadow.
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(34),
-          boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: dark ? .45 : .18), blurRadius: 30, offset: const Offset(0, 10))],
-        ),
-        child: ClipRRect(
-        borderRadius: BorderRadius.circular(34),
-        child: BackdropFilter(
-          filter: ui.ImageFilter.blur(sigmaX: 9, sigmaY: 9),
-          child: Container(
+      // Liquid glass bar of the reference (1.0.19): FULLY clear, no blur and
+      // no tint, so the list scrolls visibly behind it. Only the curved glass
+      // rim (bright top-left edge, softer bottom-right edge, an inner glow
+      // along the curve) and a drop shadow drawn outside the pill.
+      child: CustomPaint(
+        painter: LiquidGlassPainter(radius: 34, dark: dark, shadow: dark ? .45 : .18, rim: 1.0),
+        child: SizedBox(
             height: GlassNavBar.height,
+            child: Padding(
             padding: const EdgeInsets.all(5),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(34),
-              color: Color.alphaBlend(vc.glass, vc.bg.withValues(alpha: .55)),
-              border: Border.all(color: Colors.white.withValues(alpha: dark ? .12 : .6), width: 1.2),
-            ),
             child: LayoutBuilder(builder: (context, box) {
               final tw = box.maxWidth / n;
               return GestureDetector(
@@ -177,7 +167,6 @@ class _GlassNavBarState extends State<GlassNavBar> with SingleTickerProviderStat
           ),
         ),
       ),
-      ),
     );
   }
 }
@@ -191,29 +180,123 @@ class _GlassDrop extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return DecoratedBox(
-      // The glass pill (#pill): almost clear, a white rim, a 135° shine and
-      // a soft shadow under it.
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(30),
-        gradient: LinearGradient(
+    // The glass pill (#pill): almost clear (white 4 %), a curved rim, a 135°
+    // shine and a soft shadow outside it.
+    return CustomPaint(painter: LiquidGlassPainter(radius: 30, dark: dark, shadow: .18 + .06 * lifted, rim: 1.25, fill: .04, shine: true, lifted: lifted));
+  }
+}
+
+/// Liquid glass capsule without blur: the reference's `nav::before` / `#pill`
+/// box-shadows turned into paint. Nothing is drawn inside the shape except
+/// thin light (rim, glow, shine), so whatever is behind stays sharp.
+class LiquidGlassPainter extends CustomPainter {
+  const LiquidGlassPainter({required this.radius, required this.dark, required this.shadow, this.rim = 1, this.fill = 0, this.shine = false, this.lifted = 0});
+  final double radius;
+  final bool dark;
+  final double shadow; // drop shadow opacity
+  final double rim; // rim strength
+  final double fill; // white tint inside (0 = fully transparent)
+  final bool shine;
+  final double lifted;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final r = Radius.circular(math.min(radius, size.height / 2));
+    final rect = Offset.zero & size;
+    final rr = RRect.fromRectAndRadius(rect, r);
+    final shape = Path()..addRRect(rr);
+
+    // 1. Drop shadow (0 10px 30px), only OUTSIDE the pill: a CSS box-shadow
+    // never shows through a clear box, so cut the inside out.
+    if (shadow > 0) {
+      canvas.save();
+      canvas.clipPath(Path.combine(PathOperation.difference, Path()..addRect(rect.inflate(60)), shape));
+      final big = radius > 32;
+      canvas.drawRRect(
+        rr.shift(Offset(0, big ? 10 : 6)),
+        Paint()
+          ..color = Colors.black.withValues(alpha: shadow)
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, big ? 15 : 8),
+      );
+      canvas.restore();
+    }
+
+    canvas.save();
+    canvas.clipRRect(rr);
+    if (fill > 0) canvas.drawRRect(rr, Paint()..color = Colors.white.withValues(alpha: fill));
+    final a = dark ? .7 : 1.0; // a little softer on dark pages
+
+    // 2. Inner glow along the curved edge (inset 0 0 16px white .3).
+    canvas.drawRRect(
+      rr,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 10
+        ..color = Colors.white.withValues(alpha: (shine ? .30 : .22) * a)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6),
+    );
+
+    // 3. The rim: bright top-left (inset 1.5px 1.5px white .75) and a softer
+    // bottom-right (inset -1.5px -1.5px white .45), fading along the curve.
+    final w = 1.5 * rim;
+    canvas.drawRRect(
+      rr.deflate(w / 2),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = w
+        ..shader = LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          stops: const [0, .3, .7, 1],
+          stops: const [0, .35, .65, 1],
           colors: [
-            Colors.white.withValues(alpha: (dark ? .18 : .45) + .1 * lifted),
-            Colors.white.withValues(alpha: dark ? .03 : .06),
-            Colors.white.withValues(alpha: dark ? .03 : .06),
-            Colors.white.withValues(alpha: dark ? .12 : .28),
+            Colors.white.withValues(alpha: (shine ? .95 : .75) * a),
+            Colors.white.withValues(alpha: .18 * a),
+            Colors.white.withValues(alpha: .12 * a),
+            Colors.white.withValues(alpha: (shine ? .85 : .45) * a),
           ],
-        ),
-        border: Border.all(color: Colors.white.withValues(alpha: dark ? .35 : .9), width: 1.4),
-        boxShadow: [
-          BoxShadow(color: Colors.black.withValues(alpha: .18 + .06 * lifted), blurRadius: 16, offset: const Offset(0, 6)),
-        ],
-      ),
+        ).createShader(rect),
     );
+
+    // 4. The curved highlight: a thin crescent hugging the top edge.
+    final hi = Path()
+      ..addRRect(rr.deflate(w + .5))
+      ..fillType = PathFillType.evenOdd
+      ..addRRect(rr.deflate(w + .5).shift(const Offset(0, 2.2)));
+    canvas.drawPath(
+      hi,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.center,
+          colors: [Colors.white.withValues(alpha: .55 * a), Colors.white.withValues(alpha: 0)],
+        ).createShader(rect),
+    );
+
+    // 5. The pill's 135° shine (#pill::after).
+    if (shine) {
+      canvas.drawRRect(
+        rr,
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            stops: const [0, .3, .7, 1],
+            colors: [
+              Colors.white.withValues(alpha: (.45 + .1 * lifted) * a * .6),
+              Colors.white.withValues(alpha: 0),
+              Colors.white.withValues(alpha: 0),
+              Colors.white.withValues(alpha: .28 * a * .6),
+            ],
+          ).createShader(rect),
+      );
+    }
+    canvas.restore();
   }
+
+  @override
+  bool shouldRepaint(LiquidGlassPainter o) =>
+      o.radius != radius || o.dark != dark || o.shadow != shadow || o.rim != rim || o.fill != fill || o.shine != shine || o.lifted != lifted;
 }
 
 class _TabButton extends StatelessWidget {

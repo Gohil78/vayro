@@ -20,6 +20,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../config.dart';
+import 'whats_new.dart';
 
 /// A newer release than the installed app.
 class UpdateInfo {
@@ -86,6 +87,13 @@ String releaseNotes(String? body) {
     return s.replaceAll('**', '');
   }).toList();
   return lines.join('\n').trim();
+}
+
+/// Update card notes for a phone on [installed] when [latest] is out: every
+/// version after the installed one up to the latest, newest first.
+String updateNotesSince(List<WhatsNewEntry> all, {required String? installed, required String latest}) {
+  if (installed == null) return '';
+  return WhatsNew.notesText(WhatsNew.entriesBetween(all, after: installed, upTo: latest));
 }
 
 /// Reads a GitHub release JSON (`/releases/tags/latest`). Null when it has no
@@ -183,7 +191,8 @@ class UpdateChecker extends ChangeNotifier {
     try {
       final res = await http.get(Uri.parse(VayroConfig.updateReleaseApi), headers: {'Accept': 'application/vnd.github+json', 'User-Agent': 'Vayro-Android'}).timeout(const Duration(seconds: 15));
       if (res.statusCode == 200) {
-        final u = updateFromRelease(jsonDecode(res.body) as Map<String, dynamic>);
+        var u = updateFromRelease(jsonDecode(res.body) as Map<String, dynamic>);
+        if (u != null && isNewerVersion(u.version, installed)) u = await _withAllNotes(u);
         available = u != null && isNewerVersion(u.version, installed) ? u : null;
         lastCheck = DateTime.now();
         ok = true;
@@ -195,9 +204,30 @@ class UpdateChecker extends ChangeNotifier {
     return ok;
   }
 
+  /// The release body only has the newest version's notes. Someone who
+  /// skipped versions gets the notes of every version since theirs, from the
+  /// What's new list on main. Keeps the release notes when that fails.
+  Future<UpdateInfo> _withAllNotes(UpdateInfo u) async {
+    try {
+      final r = await http.get(Uri.parse(VayroConfig.whatsNewUrl)).timeout(const Duration(seconds: 10));
+      if (r.statusCode != 200) return u;
+      final notes = updateNotesSince(WhatsNew.parse(r.body), installed: installed, latest: u.version);
+      if (notes.isEmpty) return u;
+      return UpdateInfo(version: u.version, notes: notes, apkUrl: u.apkUrl, pageUrl: u.pageUrl, size: u.size);
+    } catch (_) {
+      return u;
+    }
+  }
+
   /// Downloads vayro.apk into the app's cache and opens Android's installer.
   /// Falls back to the browser download when that is not possible.
+  /// Always the newest release: a result older than 10 minutes is checked
+  /// again first, so a phone that skipped versions jumps straight to the
+  /// latest one (the asset URL is release `latest`, never an old version).
   Future<void> download() async {
+    if (available != null && state != UpdateState.downloading && (lastCheck == null || DateTime.now().difference(lastCheck!) > const Duration(minutes: 10))) {
+      await check(force: true);
+    }
     final u = available;
     if (u == null || state == UpdateState.downloading) return;
     state = UpdateState.downloading;

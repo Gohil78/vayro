@@ -1647,13 +1647,13 @@ class App {
         try { reach = this.contacts ? await this.contacts.request(u.id) : 'accepted'; } catch (err) { return toast(err.message || String(err)); }
         if (reach !== 'accepted') {
           toast(reach === 'blocked' ? t('You can’t message this person') : t('Request sent'));
-          const tag = e.currentTarget?.querySelector('.req-tag'); if (tag && reach === 'pending') tag.textContent = t('Request sent');
+          const tag = e.currentTarget?.querySelector('.req-tag'); if (tag && reach === 'pending') tag.replaceChildren(h('span', { class: 'chip' }, t('Requested')));
           return;
         }
         const res = await this.startChatWith(u.id);
         if (!res) return;
         s.close(); await this.loadChats(); this.openChat(res);
-      } }, avatar(u.display_name || u.username, this.avatarUrl(u), 42), h('div', { class: 'grow' }, h('b', null, u.display_name || u.username), h('small', { class: 'muted block' }, '@' + u.username + (u.about && !this.contacts?.hidden(u) ? ' · ' + u.about : ''))), h('small', { class: 'muted req-tag' }, this.contacts?.sentTo(u.id) ? t('Request sent') : this.contacts?.hidden(u) ? icon('lock', 16) : ''))) : [h('p', { class: 'muted pad' }, t('Nobody found. Ask them to join and set a username.'))]));
+      } }, avatar(u.display_name || u.username, this.avatarUrl(u), 42), h('div', { class: 'grow' }, h('b', null, u.display_name || u.username), h('small', { class: 'muted block' }, '@' + u.username + (u.about && !this.contacts?.hidden(u) ? ' · ' + u.about : ''))), h('small', { class: 'muted req-tag' }, this.contacts?.sentTo(u.id) ? h('span', { class: 'chip' }, t('Requested')) : this.contacts?.hidden(u) ? h('span', { class: 'chip-btn on' }, t('Send request')) : icon('chat', 18)))) : [h('p', { class: 'muted pad' }, t('Nobody found. Ask them to join and set a username.'))]));
     }, 300);
     q.addEventListener('input', run);
     const s = sheet(h('div', { class: 'dialog' }, h('h3', null, t('New chat')), q,

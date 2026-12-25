@@ -62,6 +62,14 @@ Future<void> _handle(Map<String, dynamic> data, bool systemShown) async {
       );
       return;
     }
+    if (type == 'request') {
+      // 1.0.19: a contact request. Android already showed the push's own
+      // notification when the app was closed; otherwise show it here.
+      if (!systemShown) {
+        await Notifier.showSimple(chatId: Notifier.requestsPayload, title: title?.isNotEmpty == true ? title! : 'Vayro', body: (data['body'] as String?) ?? 'wants to message you');
+      }
+      return;
+    }
     if (type != 'message' && type != 'file') {
       // announcements and anything else: show what the server sent
       await Notifier.showSimple(chatId: chat, title: title?.isNotEmpty == true ? title! : 'Vayro', body: (data['body'] as String?) ?? 'New message');

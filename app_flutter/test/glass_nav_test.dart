@@ -30,7 +30,9 @@ void main() {
       expect(find.text('You'), findsOneWidget);
       expect(find.text('99+'), findsOneWidget);
       expect(find.text('2'), findsOneWidget);
-      expect(find.byType(BackdropFilter), findsOneWidget);
+      // 1.0.19: fully clear liquid glass, no blur.
+      expect(find.byType(BackdropFilter), findsNothing);
+      expect(find.byType(CustomPaint), findsWidgets);
       await tester.tap(find.text('Calls'));
       await tester.pumpAndSettle();
       expect(index, 1);

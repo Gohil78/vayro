@@ -52,6 +52,10 @@ class Notifier {
   /// True when Firebase is set up in this build and a token was registered.
   static bool pushActive = false;
 
+  /// Payload / push `chat` value of a contact-request notification: opens
+  /// the Requests screen (1.0.19).
+  static const requestsPayload = 'requests';
+
   /// Stable across isolates and app versions (FNV-1a), one notification per chat.
   static int idFor(String chat) {
     var h = 0x811c9dc5;

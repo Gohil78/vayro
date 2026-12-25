@@ -51,6 +51,40 @@ class WhatsNew {
     return null;
   }
 
+  /// Every entry newer than [after] (the last version whose notes were shown,
+  /// or the installed one before an update) up to and including [upTo],
+  /// newest first. Someone who skipped versions (1.0.15 → 1.0.19) sees all
+  /// of 1.0.16 … 1.0.19. With no [after], only the [upTo] entry.
+  static List<WhatsNewEntry> entriesBetween(List<WhatsNewEntry> all, {String? after, required String? upTo}) {
+    final top = _v(upTo);
+    if (top == null) return const [];
+    final low = _v(after);
+    final out = [
+      for (final e in all)
+        if (e.items.isNotEmpty && _v(e.version) != null && _cmp(_v(e.version)!, top) <= 0 && (low == null ? _cmp(_v(e.version)!, top) == 0 : _cmp(_v(e.version)!, low) > 0)) e,
+    ]..sort((a, b) => _cmp(_v(b.version)!, _v(a.version)!));
+    return out;
+  }
+
+  static List<int>? _v(String? s) {
+    if (s == null) return null;
+    final m = RegExp(r'(\d+)\.(\d+)(?:\.(\d+))?').firstMatch(s);
+    if (m == null) return null;
+    return [int.parse(m[1]!), int.parse(m[2]!), int.parse(m[3] ?? '0')];
+  }
+
+  static int _cmp(List<int> a, List<int> b) {
+    for (var i = 0; i < 3; i++) {
+      if (a[i] != b[i]) return a[i].compareTo(b[i]);
+    }
+    return 0;
+  }
+
+  /// Plain text of [entries] for the update card ("1.0.19" then its bullets).
+  static String notesText(List<WhatsNewEntry> entries) => [
+        for (final e in entries) [e.version, for (final i in e.items) '• $i'].join('\n'),
+      ].join('\n\n');
+
   /// Show once per version, and only to someone who is signed in (a brand-new
   /// user sees it after their first sign-in, never on the login screen).
   static bool shouldShow({required String? installed, required String? lastSeen, required bool signedIn, required WhatsNewEntry? entry}) =>
