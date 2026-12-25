@@ -2,6 +2,19 @@
  "generated_from": "CHANGELOG.md",
  "versions": [
   {
+   "version": "1.0.18",
+   "date": "2026-12-25",
+   "items": [
+    "New look: the whole app now uses a soft design. Warm grey pages, raised cards and buttons, pressed-in search and message fields, and a coral accent. Light and dark mode both have it.",
+    "Chats, the chat screen (bubbles, header, message bar), Updates, Calls, You, settings pages, sheets, dialogs, the sign-in screen and the call screen were all redone in this style.",
+    "The tab bar is now Chats, Updates, Calls, You, with a glass bar and a coral active tab. New chat, Add status and New call are round buttons at the top.",
+    "Calls: new All / Missed switch.",
+    "Requests (private accounts) now look like the website: photo, name and @username with Decline and Accept on one line.",
+    "New app icon and website icons in the same colours."
+   ],
+   "gu": "ઍપનો નવો નરમ (soft) દેખાવ, નવું આઇકન, અને Requests હવે વેબસાઇટ જેવી દેખાય છે."
+  },
+  {
    "version": "1.0.17",
    "date": "2026-12-24",
    "items": [

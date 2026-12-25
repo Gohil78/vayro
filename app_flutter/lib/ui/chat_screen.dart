@@ -26,6 +26,7 @@ import 'settings_screen.dart';
 import 'status_screens.dart';
 import 'theme.dart';
 import 'widgets/common.dart';
+import 'widgets/soft.dart';
 import 'widgets/emoji_data.dart';
 import 'widgets/message_bubble.dart';
 import 'widgets/swipe_reply.dart';
@@ -465,77 +466,90 @@ class _ChatScreenState extends State<ChatScreen> {
         final extra = (hasDraft ? 1 : 0);
         return Scaffold(
           backgroundColor: context.vc.chatBg,
-          appBar: AppBar(
-            backgroundColor: Theme.of(context).brightness == Brightness.dark ? const Color(0xFF1F2C34) : Colors.white,
-            titleSpacing: 0,
-            title: InkWell(
-              onTap: () => openProfile(context, c.chat, fromChat: true),
-              child: Row(children: [
-                if (c.chat.isGroup)
-                  Avatar(name: c.title, url: null, id: c.chat.id, size: 38, group: true)
-                else
-                  // Tap the photo: their status when they have one, else the profile.
-                  GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () => tapAvatar(context, c.chat.peerId, () => openProfile(context, c.chat, fromChat: true)),
-                    child: RingAvatar(userId: c.chat.peerId, name: c.title, url: app.avatarUrl(peer), size: 38),
+          appBar: PreferredSize(
+            preferredSize: const Size.fromHeight(64),
+            child: Material(
+              color: vc.bg,
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(12, MediaQuery.paddingOf(context).top + 12, 12, 10),
+                child: Row(children: [
+                  const SoftBackButton(),
+                  const SizedBox(width: 10),
+                  if (c.chat.isGroup)
+                    Avatar(name: c.title, url: null, id: c.chat.id, size: 38, group: true)
+                  else
+                    // Tap the photo: their status when they have one, else the profile.
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => tapAvatar(context, c.chat.peerId, () => openProfile(context, c.chat, fromChat: true)),
+                      child: RingAvatar(userId: c.chat.peerId, name: c.title, url: app.avatarUrl(peer), size: 38),
+                    ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => openProfile(context, c.chat, fromChat: true),
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                        Text(c.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: vc.text)),
+                        if (c.statusLine().isNotEmpty)
+                          Text(c.statusLine(), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: c.typingUsers.isNotEmpty ? vc.accent : vc.muted)),
+                      ]),
+                    ),
                   ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(c.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
-                    if (c.statusLine().isNotEmpty)
-                      Text(c.statusLine(), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: c.peerOnline || c.typingUsers.isNotEmpty ? null : vc.muted)),
-                  ]),
-                ),
-              ]),
-            ),
-            actions: [
-              if (!c.chat.isGroup && c.chat.peerId != null && !c.peerBlocked) ...[
-                IconButton(tooltip: t('Video call'), icon: const Icon(Icons.videocam_outlined), onPressed: () => startCall(context, c.chat.peerId!, video: true)),
-                IconButton(tooltip: t('Voice call'), icon: const Icon(Icons.call_outlined), onPressed: () => startCall(context, c.chat.peerId!, video: false)),
-              ],
-              PopupMenuButton<String>(
-                onSelected: (v) async {
-                  switch (v) {
-                    case 'info':
-                      await openProfile(context, c.chat, fromChat: true);
-                    case 'search':
-                      await _search();
-                    case 'starred':
-                      await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => StarredScreen(chatId: c.chat.id)));
-                    case 'safety':
-                      await showSafetyNumber(context, c.chat.peerId!);
-                    case 'hide':
-                      if (app.prefOf(c.chat.id).hidden) {
-                        await app.hideChat(c.chat.id, false);
-                        if (context.mounted) toast(context, t('Chat is visible again'));
-                      } else if (await hideFlow(context, c.chat.id) && context.mounted) {
-                        Navigator.of(context).maybePop();
+                  if (!c.chat.isGroup && c.chat.peerId != null && !c.peerBlocked) ...[
+                    const SizedBox(width: 8),
+                    SoftIconButton(size: 38, tooltip: t('Voice call'), icon: Icons.call_rounded, onTap: () => startCall(context, c.chat.peerId!, video: false)),
+                    const SizedBox(width: 8),
+                    SoftIconButton(size: 38, tooltip: t('Video call'), icon: Icons.videocam_rounded, onTap: () => startCall(context, c.chat.peerId!, video: true)),
+                  ],
+                  const SizedBox(width: 8),
+                  SoftIconButton(
+                    size: 38,
+                    tooltip: t('More'),
+                    icon: Icons.more_vert_rounded,
+                    onTap: () async {
+                      final v = await actionSheet<String>(context, [
+                        SheetAction('info', Icons.person_rounded, c.chat.isGroup ? t('Group info') : t('View contact')),
+                        SheetAction('search', Icons.search_rounded, t('Search')),
+                        SheetAction('mute', app.prefOf(c.chat.id).muted ? Icons.notifications_active_rounded : Icons.notifications_off_rounded, app.prefOf(c.chat.id).muted ? t('Unmute') : t('Mute')),
+                        SheetAction('starred', Icons.star_rounded, t('Starred messages')),
+                        if (!c.chat.isGroup) SheetAction('safety', Icons.verified_user_rounded, t('Encryption & safety number')),
+                        SheetAction('hide', Icons.visibility_off_rounded, app.prefOf(c.chat.id).hidden ? t('Unhide chat') : t('Hide chat')),
+                        SheetAction('clear', Icons.cleaning_services_rounded, t('Clear chat')),
+                        if (!c.chat.isGroup) SheetAction('block', Icons.block_rounded, c.peerBlocked ? t('Unblock') : t('Block'), danger: !c.peerBlocked),
+                      ]);
+                      if (v == null || !context.mounted) return;
+                      switch (v) {
+                        case 'info':
+                          await openProfile(context, c.chat, fromChat: true);
+                        case 'search':
+                          await _search();
+                        case 'starred':
+                          await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => StarredScreen(chatId: c.chat.id)));
+                        case 'safety':
+                          await showSafetyNumber(context, c.chat.peerId!);
+                        case 'hide':
+                          if (app.prefOf(c.chat.id).hidden) {
+                            await app.hideChat(c.chat.id, false);
+                            if (context.mounted) toast(context, t('Chat is visible again'));
+                          } else if (await hideFlow(context, c.chat.id) && context.mounted) {
+                            Navigator.of(context).maybePop();
+                          }
+                        case 'mute':
+                          await muteFlow(context, c.chat.id);
+                        case 'clear':
+                          if (await clearFlow(context, c.chat.id)) {
+                            c.msgs.clear();
+                            c.changed();
+                          }
+                        case 'block':
+                          await blockFlow(context, c.chat.peerId!);
                       }
-                    case 'mute':
-                      await muteFlow(context, c.chat.id);
-                    case 'clear':
-                      if (await clearFlow(context, c.chat.id)) {
-                        c.msgs.clear();
-                        c.changed();
-                      }
-                    case 'block':
-                      await blockFlow(context, c.chat.peerId!);
-                  }
-                },
-                itemBuilder: (_) => [
-                  PopupMenuItem(value: 'info', child: Text(c.chat.isGroup ? t('Group info') : t('View contact'))),
-                  PopupMenuItem(value: 'search', child: Text(t('Search'))),
-                  PopupMenuItem(value: 'mute', child: Text(app.prefOf(c.chat.id).muted ? t('Unmute') : t('Mute'))),
-                  PopupMenuItem(value: 'starred', child: Text(t('Starred messages'))),
-                  if (!c.chat.isGroup) PopupMenuItem(value: 'safety', child: Text(t('Encryption & safety number'))),
-                  PopupMenuItem(value: 'hide', child: Text(app.prefOf(c.chat.id).hidden ? t('Unhide chat') : t('Hide chat'))),
-                  PopupMenuItem(value: 'clear', child: Text(t('Clear chat'))),
-                  if (!c.chat.isGroup) PopupMenuItem(value: 'block', child: Text(c.peerBlocked ? t('Unblock') : t('Block'))),
-                ],
+                    },
+                  ),
+                ]),
               ),
-            ],
+            ),
           ),
           body: SafeArea(
             top: false,
@@ -551,7 +565,7 @@ class _ChatScreenState extends State<ChatScreen> {
                             : ListView.builder(
                                 controller: _scroll,
                                 reverse: true,
-                                padding: EdgeInsets.fromLTRB(8, 8, 8, 8 + _composerH),
+                                padding: EdgeInsets.fromLTRB(18, 14, 18, 14 + _composerH),
                                 itemCount: items.length + extra + (c.loadingOlder ? 1 : 0) + (c.hasMore ? 0 : 1),
                                 itemBuilder: (_, i) {
                                   if (hasDraft && i == 0) return _DraftBubble(text: c.draft!);
@@ -597,15 +611,10 @@ class _ChatScreenState extends State<ChatScreen> {
                     Positioned(
                       right: 12,
                       bottom: 12 + _composerH,
-                      child: Material(
-                        color: Theme.of(context).colorScheme.surfaceContainerHighest,
-                        shape: const CircleBorder(),
-                        elevation: 3,
-                        child: InkWell(
-                          customBorder: const CircleBorder(),
-                          onTap: () => _scroll.animateTo(0, duration: const Duration(milliseconds: 300), curve: Curves.easeOut),
-                          child: const Padding(padding: EdgeInsets.all(10), child: Icon(Icons.keyboard_double_arrow_down_rounded)),
-                        ),
+                      child: SoftIconButton(
+                        tooltip: t('Jump to latest'),
+                        icon: Icons.keyboard_double_arrow_down_rounded,
+                        onTap: () => _scroll.animateTo(0, duration: const Duration(milliseconds: 300), curve: Curves.easeOut),
                       ),
                     ),
                   // Floating composer: the chat shows through it (light glass blur).
@@ -621,7 +630,7 @@ class _ChatScreenState extends State<ChatScreen> {
                         child: BackdropFilter(
                           filter: ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14),
                           child: Container(
-                            color: Theme.of(context).scaffoldBackgroundColor.withValues(alpha: .18),
+                            color: vc.bg.withValues(alpha: .94),
                             child: Column(mainAxisSize: MainAxisSize.min, children: [
                               if (c.peerBlocked)
                                 _blockedBar(c)
@@ -667,7 +676,7 @@ class _ChatScreenState extends State<ChatScreen> {
   Widget _noticeBar(ChatController c) => Container(
         margin: const EdgeInsets.fromLTRB(8, 4, 8, 0),
         padding: const EdgeInsets.fromLTRB(12, 6, 4, 6),
-        decoration: BoxDecoration(color: Theme.of(context).colorScheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(14)),
+        decoration: softDecoration(context, inset: true, radius: 14),
         child: Row(children: [
           const Icon(Icons.shield_outlined, size: 18),
           const SizedBox(width: 8),
@@ -687,17 +696,21 @@ class _ChatScreenState extends State<ChatScreen> {
           width: double.infinity,
           margin: const EdgeInsets.fromLTRB(12, 4, 12, 10),
           padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(color: Theme.of(context).colorScheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(16)),
+          decoration: softDecoration(context, inset: true, radius: 16),
           child: Text(t('You blocked this contact. Tap to unblock.'), textAlign: TextAlign.center, style: TextStyle(color: context.vc.muted)),
         ),
       );
 
   Widget _bar({required IconData icon, required String title, required String text, required VoidCallback onClose}) => Container(
-        margin: const EdgeInsets.fromLTRB(8, 0, 8, 4),
-        padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
-        decoration: BoxDecoration(color: Theme.of(context).colorScheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(14)),
+        margin: const EdgeInsets.fromLTRB(16, 6, 16, 2),
+        padding: const EdgeInsets.fromLTRB(12, 6, 4, 6),
+        decoration: ShapeDecoration(
+          color: context.vc.bg,
+          shape: SoftInsetBorder(hi: context.vc.hi, lo: context.vc.lo, radius: 10),
+        ),
+        foregroundDecoration: BoxDecoration(border: Border(left: BorderSide(color: context.vc.accent, width: 3))),
         child: Row(children: [
-          Icon(icon, size: 18),
+          Icon(icon, size: 18, color: context.vc.accent),
           const SizedBox(width: 8),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -729,89 +742,73 @@ class _ChatScreenState extends State<ChatScreen> {
         },
       );
 
-  /// WhatsApp (iOS) composer: round "+" button, a pill text field with the
-  /// sticker / emoji button inside, a camera button, and a round green mic /
-  /// send button. No solid bar behind it: the chat shows through a light blur.
+  /// Soft composer (CSS `.bar`): 😊, a pressed-in pill field, 📎, 📷 and a
+  /// round raised mic / send button.
   Widget _composer(ChatController c) {
     final has = _input.text.trim().isNotEmpty;
     final editing = c.editing != null;
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    // WhatsApp composer colours (1.0.12): grey-blue field in dark, white in light.
-    final fieldBg = dark ? context.vc.field : Colors.white;
-    final iconC = context.vc.muted;
-    Widget round(IconData ic, String tip, VoidCallback onTap, {Color? bg, Color? fg, double size = 40}) => Semantics(
-          button: true,
-          label: tip,
-          child: Material(
-            color: bg ?? fieldBg,
-            shape: const CircleBorder(),
-            child: InkWell(
-              customBorder: const CircleBorder(),
-              onTap: onTap,
-              child: SizedBox(width: size, height: size, child: Icon(ic, color: fg ?? iconC, size: size * .55)),
-            ),
-          ),
+    final vc = context.vc;
+    Widget mini(IconData ic, String tip, VoidCallback onTap) => IconButton(
+          tooltip: tip,
+          visualDensity: VisualDensity.compact,
+          padding: const EdgeInsets.all(4),
+          constraints: const BoxConstraints(minWidth: 36, minHeight: 44),
+          icon: Icon(ic, size: 24, color: vc.muted),
+          onPressed: onTap,
         );
     return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
+      padding: const EdgeInsets.fromLTRB(10, 10, 14, 14),
       child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-        if (!editing) ...[
-          round(Icons.add_rounded, t('Attach'), _attach),
-          const SizedBox(width: 6),
-        ],
+        mini(Icons.emoji_emotions_outlined, t('Emoji'), _emoji),
+        const SizedBox(width: 2),
         Expanded(
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 40),
-            decoration: BoxDecoration(
-              color: fieldBg,
-              borderRadius: BorderRadius.circular(22),
-              border: Border.all(color: context.vc.stroke),
-            ),
-            child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-              Expanded(
-                child: TextField(
-                  controller: _input,
-                  focusNode: _focus,
-                  minLines: 1,
-                  maxLines: 6,
-                  textCapitalization: TextCapitalization.sentences,
-                  onChanged: (v) {
-                    c.userTyped();
-                    c.draftChanged(v);
-                  },
-                  style: const TextStyle(fontSize: 16),
-                  decoration: InputDecoration(
-                    hintText: t('Message'),
-                    isDense: true,
-                    filled: false,
-                    contentPadding: const EdgeInsets.fromLTRB(16, 10, 4, 10),
-                    border: InputBorder.none,
-                    enabledBorder: InputBorder.none,
-                    focusedBorder: InputBorder.none,
-                  ),
+          child: SoftBox(
+            inset: true,
+            radius: 23,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 46),
+              child: TextField(
+                controller: _input,
+                focusNode: _focus,
+                minLines: 1,
+                maxLines: 6,
+                textCapitalization: TextCapitalization.sentences,
+                onChanged: (v) {
+                  c.userTyped();
+                  c.draftChanged(v);
+                },
+                style: TextStyle(fontSize: 16, color: vc.text),
+                decoration: InputDecoration(
+                  hintText: t('Message'),
+                  isDense: true,
+                  filled: false,
+                  contentPadding: const EdgeInsets.fromLTRB(18, 13, 14, 13),
+                  border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
                 ),
               ),
-              IconButton(
-                tooltip: t('Emoji'),
-                visualDensity: VisualDensity.compact,
-                icon: Icon(Icons.emoji_emotions_outlined, color: context.vc.muted),
-                onPressed: _emoji,
-              ),
-            ]),
+            ),
           ),
         ),
-        const SizedBox(width: 6),
-        if (!has && !editing) ...[
-          round(Icons.photo_camera_outlined, t('Camera'), () => _attach('camera'), bg: Colors.transparent),
+        if (!editing) ...[
           const SizedBox(width: 2),
+          mini(Icons.attach_file_rounded, t('Attach'), _attach),
         ],
+        if (!has && !editing) mini(Icons.photo_camera_outlined, t('Camera'), () => _attach('camera')),
+        const SizedBox(width: 6),
         if (has || editing)
-          round(editing ? Icons.check_rounded : Icons.send_rounded, t('Send'), _send, bg: context.vc.accent, fg: context.vc.accentInk, size: 44)
+          SoftIconButton(icon: editing ? Icons.check_rounded : Icons.send_rounded, tooltip: t('Send'), color: vc.accent, iconSize: 21, onTap: _send)
         else
-          round(Icons.mic_none_rounded, t('Record voice note'), () {
-            _focus.unfocus();
-            setState(() => _recording = true);
-          }, bg: context.vc.accent, fg: context.vc.accentInk, size: 44),
+          SoftIconButton(
+            icon: Icons.mic_rounded,
+            tooltip: t('Record voice note'),
+            iconSize: 22,
+            onTap: () {
+              _focus.unfocus();
+              setState(() => _recording = true);
+            },
+          ),
       ]),
     );
   }
@@ -851,8 +848,8 @@ class _SysLine extends StatelessWidget {
         child: Container(
           margin: const EdgeInsets.symmetric(vertical: 6),
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-          decoration: BoxDecoration(color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: .9), borderRadius: BorderRadius.circular(10)),
-          child: Text(text, textAlign: TextAlign.center, style: TextStyle(fontSize: 12.5, color: context.vc.muted)),
+          decoration: softDecoration(context, inset: true, radius: 12),
+          child: Text(text, textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: context.vc.muted)),
         ),
       );
 }
@@ -869,10 +866,10 @@ class _DraftBubble extends StatelessWidget {
       child: Opacity(
         opacity: .6,
         child: Container(
-          margin: const EdgeInsets.only(top: 6),
-          constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .8),
-          padding: const EdgeInsets.fromLTRB(10, 7, 10, 7),
-          decoration: BoxDecoration(color: vc.them, borderRadius: BorderRadius.circular(18), border: Border.all(color: vc.stroke)),
+          margin: const EdgeInsets.only(top: 14),
+          constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .78),
+          padding: const EdgeInsets.fromLTRB(15, 10, 15, 10),
+          decoration: softDecoration(context, inset: true, radius: 18),
           child: Text(text, style: TextStyle(color: vc.themText, fontSize: 16, fontStyle: FontStyle.italic, height: 1.3)),
         ),
       ),
@@ -888,9 +885,8 @@ class _E2ePill extends StatelessWidget {
     final vc = context.vc;
     return Center(
       child: Container(
-        margin: const EdgeInsets.fromLTRB(24, 8, 24, 10),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-        decoration: BoxDecoration(color: Theme.of(context).colorScheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(12)),
+        margin: const EdgeInsets.fromLTRB(24, 4, 24, 10),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           Icon(Icons.lock_rounded, size: 13, color: vc.muted),
           const SizedBox(width: 6),
@@ -908,9 +904,9 @@ class _DaySep extends StatelessWidget {
   Widget build(BuildContext context) => Center(
         child: Container(
           margin: const EdgeInsets.symmetric(vertical: 10),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-          decoration: BoxDecoration(color: Theme.of(context).colorScheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(10)),
-          child: Text(fmtDay(day), style: TextStyle(fontSize: 12, color: context.vc.muted)),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+          decoration: softDecoration(context, inset: true, radius: 12),
+          child: Text(fmtDay(day), style: TextStyle(fontSize: 11, color: context.vc.muted)),
         ),
       );
 }

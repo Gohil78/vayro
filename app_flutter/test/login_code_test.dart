@@ -38,6 +38,10 @@ void main() {
   for (final theme in [vayroLight, vayroDark]) {
     testWidgets('Email code: send code, type it, verify (${theme.brightness.name})', (tester) async {
       final api = _Fake()..verifyErr = 'Token has expired or is invalid';
+      // 1.0.18: the soft login card is taller; test at phone size.
+      tester.view.physicalSize = const Size(412, 915);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
       await tester.pumpWidget(MaterialApp(theme: theme, home: AuthScreen(backend: api)));
       expect(find.text('Email code'), findsOneWidget);
       await tester.tap(find.text('Email code'));
@@ -70,6 +74,10 @@ void main() {
 
   testWidgets('Sign in still uses the password', (tester) async {
     final api = _Fake();
+    // 1.0.18: the soft login card is taller; test at phone size.
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     await tester.pumpWidget(MaterialApp(theme: vayroLight, home: AuthScreen(backend: api)));
     await tester.enterText(find.byType(TextField).first, 'a@b.in');
     await tester.enterText(find.byType(TextField).last, 'secret123');

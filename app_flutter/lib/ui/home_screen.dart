@@ -24,6 +24,7 @@ import 'theme.dart';
 import 'whats_new_sheet.dart';
 import 'widgets/common.dart';
 import 'widgets/glass_nav.dart';
+import 'widgets/soft.dart';
 import 'you_tab.dart';
 
 /// Main screen: Updates, Calls, Chats, You with the floating glass tab bar
@@ -77,6 +78,10 @@ class _HomeScreenState extends State<HomeScreen> {
     await openChat(context, c);
   }
 
+  /// Tab bar order of the soft design: Chats, Updates, Calls, You. The tab
+  /// ids stay 0 Updates, 1 Calls, 2 Chats, 3 You.
+  static const _order = [2, 0, 1, 3];
+
   void _select(int i) {
     if (i == _tab && i == 2) _chatsKey.currentState?.scrollTop();
     setState(() => _tab = i);
@@ -94,7 +99,6 @@ class _HomeScreenState extends State<HomeScreen> {
     final missedCalls = context.watch<CallManager>().missedUnseen;
     final update = context.watch<UpdateChecker>().hasUpdate;
     final unreadChats = app.visibleChats().where((c) => !app.prefOf(c.id).muted && (c.unread > 0 || app.prefOf(c.id).markedUnread)).length;
-    final p = app.profile;
     return PopScope(
       canPop: _tab == 2,
       onPopInvokedWithResult: (did, _) {
@@ -108,21 +112,11 @@ class _HomeScreenState extends State<HomeScreen> {
           _ChatsTab(key: _chatsKey),
           YouTab(bottomPadding: _navSpace(context)),
         ]),
-        bottomNavigationBar: GlassNavBar(index: _tab, onTap: _select, tabs: [
-          GlassTab(icon: Icons.donut_large_rounded, activeIcon: Icons.donut_large_rounded, label: t('Updates'), badge: app.announcementsUnread + (_tab == 0 ? 0 : context.watch<StatusStore>().unseenPeople)),
-          GlassTab(icon: Icons.call_outlined, activeIcon: Icons.call_rounded, label: t('Calls'), badge: _tab == 1 ? 0 : missedCalls),
-          GlassTab(icon: Icons.chat_bubble_outline_rounded, activeIcon: Icons.chat_bubble_rounded, label: t('Chats'), badge: unreadChats),
-          GlassTab(
-            icon: Icons.person_outline_rounded,
-            activeIcon: Icons.person_rounded,
-            label: t('You'),
-            badge: update ? 1 : 0,
-            leading: Container(
-              padding: const EdgeInsets.all(1.5),
-              decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: _tab == 3 ? Theme.of(context).colorScheme.onSurface : Colors.transparent, width: 1.5)),
-              child: Avatar(name: p?.name ?? '', url: app.avatarUrl(p), id: p?.id, size: 24),
-            ),
-          ),
+        bottomNavigationBar: GlassNavBar(index: _order.indexOf(_tab), onTap: (i) => _select(_order[i]), tabs: [
+          GlassTab(icon: Icons.chat_bubble_rounded, activeIcon: Icons.chat_bubble_rounded, label: t('Chats'), badge: unreadChats),
+          GlassTab(icon: Icons.radio_button_unchecked_rounded, activeIcon: Icons.radio_button_unchecked_rounded, label: t('Updates'), badge: app.announcementsUnread + (_tab == 0 ? 0 : context.watch<StatusStore>().unseenPeople)),
+          GlassTab(icon: Icons.call_rounded, activeIcon: Icons.call_rounded, label: t('Calls'), badge: _tab == 1 ? 0 : missedCalls),
+          GlassTab(icon: Icons.person_rounded, activeIcon: Icons.person_rounded, label: t('You'), badge: update ? 1 : 0),
         ]),
       ),
     );
@@ -239,31 +233,32 @@ class _ChatsTabState extends State<_ChatsTab> {
         if (!did && archived) leaveArchive();
       },
       child: Scaffold(
-      appBar: AppBar(
-        leading: archived ? BackButton(onPressed: leaveArchive) : null,
-        title: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onLongPress: archived ? null : _titleLongPress,
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-            // WhatsApp top bar: the app name (green in light mode), not "Chats".
-            Text(archived ? t('Archived') : 'Vayro',
-                style: TextStyle(fontWeight: archived ? FontWeight.w500 : FontWeight.w700, fontSize: archived ? 20 : 26, letterSpacing: archived ? 0 : -.3, color: archived || Theme.of(context).brightness == Brightness.dark ? null : vc.accent)),
-            // No error screens offline: a quiet line under the title, like WhatsApp.
-            if (app.netLine != null)
-              Row(mainAxisSize: MainAxisSize.min, children: [
+      appBar: SoftHeader(
+        title: archived ? t('Archived') : t('Chats'),
+        titleSize: archived ? 20 : 27,
+        leading: archived ? SoftBackButton(onTap: leaveArchive) : null,
+        onTitleLongPress: archived ? null : _titleLongPress,
+        // No error screens offline: a quiet line under the title.
+        subtitle: app.netLine == null
+            ? null
+            : Row(mainAxisSize: MainAxisSize.min, children: [
                 SizedBox(width: 10, height: 10, child: CircularProgressIndicator(strokeWidth: 1.6, color: vc.muted)),
                 const SizedBox(width: 6),
-                Text(app.netLine!, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w400, color: vc.muted)),
+                Flexible(child: Text(app.netLine!, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w400, color: vc.muted))),
               ]),
-          ]),
-        ),
         actions: [
-          IconButton(tooltip: t('Camera'), icon: const Icon(Icons.photo_camera_outlined), onPressed: () => cameraShot(context)),
-          PopupMenuButton<String>(
+          if (!archived) SoftIconButton(tooltip: t('Camera'), icon: Icons.photo_camera_rounded, onTap: () => cameraShot(context)),
+          SoftIconButton(
             tooltip: t('More'),
-            icon: const Icon(Icons.more_vert_rounded),
-            onSelected: (v) {
+            icon: Icons.more_vert_rounded,
+            onTap: () async {
               final nav = Navigator.of(context);
+              final v = await actionSheet<String>(context, [
+                SheetAction('group', Icons.group_add_rounded, t('New group')),
+                SheetAction('starred', Icons.star_rounded, t('Starred messages')),
+                if (app.privacyReady) SheetAction('requests', Icons.person_add_alt_1_rounded, t('Requests')),
+                SheetAction('read', Icons.done_all_rounded, t('Read all')),
+              ]);
               switch (v) {
                 case 'group':
                   nav.push(MaterialPageRoute<void>(builder: (_) => const NewGroupScreen()));
@@ -277,26 +272,11 @@ class _ChatsTabState extends State<_ChatsTab> {
                   }
               }
             },
-            itemBuilder: (_) => [
-              PopupMenuItem(value: 'group', child: Text(t('New group'))),
-              PopupMenuItem(value: 'starred', child: Text(t('Starred messages'))),
-              if (app.privacyReady) PopupMenuItem(value: 'requests', child: Text(t('Requests'))),
-              PopupMenuItem(value: 'read', child: Text(t('Read all'))),
-            ],
           ),
+          // ✏️ New chat (the reference puts it in the header, no floating button).
+          if (!archived) SoftIconButton(tooltip: t('New chat'), icon: Icons.edit_rounded, onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const NewChatScreen()))),
         ],
       ),
-      floatingActionButton: archived
-          ? null
-          : Padding(
-              padding: EdgeInsets.only(bottom: _navSpace(context) - 16),
-              child: FloatingActionButton(
-                heroTag: 'new-chat',
-                tooltip: t('New chat'),
-                onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const NewChatScreen())),
-                child: const Icon(Icons.add_comment_rounded),
-              ),
-            ),
       body: RefreshIndicator(
         onRefresh: () => _refresh(app),
         child: CustomScrollView(controller: _scroll, physics: const AlwaysScrollableScrollPhysics(), slivers: [
@@ -304,25 +284,26 @@ class _ChatsTabState extends State<_ChatsTab> {
           if (app.newDeviceNotice) SliverToBoxAdapter(child: _newDevice(context, app)),
           SliverToBoxAdapter(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+              padding: const EdgeInsets.fromLTRB(18, 8, 18, 0),
               child: TextField(
                 onChanged: (v) => setState(() => _q = v.trim()),
-                decoration: InputDecoration(hintText: t('Search'), prefixIcon: const Icon(Icons.search_rounded), isDense: true),
+                decoration: InputDecoration(hintText: t('Search'), prefixIcon: const Icon(Icons.search_rounded)),
               ),
             ),
           ),
           SliverToBoxAdapter(
-            child: SizedBox(
-              height: 44,
-              child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 12), children: [
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              clipBehavior: Clip.none,
+              padding: const EdgeInsets.fromLTRB(22, 14, 22, 14),
+              child: Row(children: [
                 for (final f in _Filter.values)
                   Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    child: ChoiceChip(
-                      label: Text(switch (f) { _Filter.all => t('All'), _Filter.unread => t('Unread'), _Filter.favourites => t('Favourites'), _Filter.groups => t('Groups') }),
+                    padding: const EdgeInsets.only(right: 8),
+                    child: SoftChip(
+                      label: switch (f) { _Filter.all => t('All'), _Filter.unread => t('Unread'), _Filter.favourites => t('Favourites'), _Filter.groups => t('Groups') },
                       selected: _filter == f,
-                      showCheckmark: false,
-                      onSelected: (_) => setState(() => _filter = f),
+                      onTap: () => setState(() => _filter = f),
                     ),
                   ),
               ]),
@@ -330,32 +311,28 @@ class _ChatsTabState extends State<_ChatsTab> {
           ),
           if (!archived && _q.isEmpty && app.incomingRequests.isNotEmpty)
             SliverToBoxAdapter(
-              child: ListTile(
-                key: const ValueKey('requests-row'),
-                leading: const SizedBox(width: 48, child: Icon(Icons.person_add_alt_1_outlined)),
-                title: Text(t('Requests')),
-                // Sized to its number: a Container with `alignment` grows to the
-                // whole tile width and squeezed "Requests" to a letter per line.
-                trailing: Container(
-                  constraints: const BoxConstraints(minWidth: 22, minHeight: 22),
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                  decoration: BoxDecoration(color: vc.badge, borderRadius: BorderRadius.circular(11)),
-                  child: Center(
-                    widthFactor: 1,
-                    heightFactor: 1,
-                    child: Text('${app.incomingRequests.length}', style: TextStyle(color: vc.badgeInk, fontSize: 12, fontWeight: FontWeight.w700)),
-                  ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 18),
+                child: SoftRow(
+                  key: const ValueKey('requests-row'),
+                  leading: const SoftIconWell(icon: Icons.person_add_alt_1_rounded),
+                  title: Text(t('Requests')),
+                  subtitle: Text(t('Wants to message you')),
+                  trailing: SoftBadge(app.incomingRequests.length),
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const RequestsScreen())),
                 ),
-                onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const RequestsScreen())),
               ),
             ),
           if (!archived && _q.isEmpty && _filter == _Filter.all && app.archivedCount > 0)
             SliverToBoxAdapter(
-              child: ListTile(
-                leading: const SizedBox(width: 48, child: Icon(Icons.archive_outlined)),
-                title: Text(t('Archived')),
-                trailing: Text('${app.archivedCount}', style: TextStyle(color: vc.muted)),
-                onTap: () => setState(() => archived = true),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 18),
+                child: SoftRow(
+                  leading: const SoftIconWell(icon: Icons.archive_rounded),
+                  title: Text(t('Archived')),
+                  trailing: Text('${app.archivedCount}', style: TextStyle(color: vc.muted, fontSize: 12)),
+                  onTap: () => setState(() => archived = true),
+                ),
               ),
             ),
           if (!app.chatsLoaded)
@@ -372,10 +349,12 @@ class _ChatsTabState extends State<_ChatsTab> {
               ),
             )
           else
-            SliverList.builder(
+            SliverPadding(
+              padding: const EdgeInsets.symmetric(horizontal: 18),
+              sliver: SliverList.builder(
               itemCount: list.length,
               itemBuilder: (_, i) => ChatTile(chat: list[i], onTap: () => openChat(context, list[i]), onLongPress: () => showChatActions(context, list[i])),
-            ),
+            )),
           SliverToBoxAdapter(child: SizedBox(height: _navSpace(context))),
         ]),
       ),
@@ -405,9 +384,9 @@ class _Banner extends StatelessWidget {
   final String text;
   final Widget action;
   @override
-  Widget build(BuildContext context) => Card(
-        margin: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-        child: Padding(
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(18, 8, 18, 6),
+        child: SoftBox(
           padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [Icon(icon, size: 20), const SizedBox(width: 8), Expanded(child: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)))]),
@@ -435,38 +414,30 @@ class ChatTile extends StatelessWidget {
     final unread = chat.unread > 0 || pref.markedUnread;
     final tick = app.tickOfLast(chat);
     final peer = chat.isGroup ? null : app.profiles[chat.peerId];
-    return ListTile(
+    return SoftRow(
       onTap: onTap,
       onLongPress: onLongPress,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      minVerticalPadding: 10,
       leading: chat.isGroup
-          ? Avatar(name: name, url: null, id: chat.id, group: true)
+          ? Avatar(name: name, url: null, id: chat.id, group: true, size: 46)
           : GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: () => tapAvatar(context, chat.peerId, () async => onTap()),
-              child: RingAvatar(userId: chat.peerId, name: name, url: app.avatarUrl(peer)),
+              child: RingAvatar(userId: chat.peerId, name: name, url: app.avatarUrl(peer), size: 46),
             ),
       title: Row(children: [
-        Expanded(child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w500, fontSize: 16.5))),
-        // WhatsApp: the time turns green while there are unread messages.
-        Text(fmtListTime(chat.lastMessageAt), style: TextStyle(fontSize: 12, color: unread && !pref.muted ? vc.badge : vc.muted, fontWeight: unread ? FontWeight.w600 : null)),
+        Flexible(child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis)),
+        if (pref.pinnedAt != null) Padding(padding: const EdgeInsets.only(left: 4), child: Icon(Icons.push_pin_rounded, size: 14, color: vc.muted)),
+        if (pref.muted) Padding(padding: const EdgeInsets.only(left: 4), child: Icon(Icons.notifications_off_rounded, size: 14, color: vc.muted)),
+        if (!chat.isGroup && app.isBlocked(chat.peerId)) Padding(padding: const EdgeInsets.only(left: 4), child: Icon(Icons.block_rounded, size: 14, color: vc.muted)),
       ]),
       subtitle: Row(children: [
-        if (tick != Tick.none) Padding(padding: const EdgeInsets.only(right: 3), child: Ticks(tick)),
-        Expanded(child: Text(app.lastPreview(chat), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: vc.muted, fontSize: 14.5))),
-        if (!chat.isGroup && app.isBlocked(chat.peerId)) Padding(padding: const EdgeInsets.only(left: 4), child: Icon(Icons.block_rounded, size: 16, color: vc.muted)),
-        if (pref.muted) Padding(padding: const EdgeInsets.only(left: 4), child: Icon(Icons.volume_off_rounded, size: 16, color: vc.muted)),
-        if (pref.pinnedAt != null) Padding(padding: const EdgeInsets.only(left: 4), child: Icon(Icons.push_pin_rounded, size: 16, color: vc.muted)),
-        if (unread)
-          Container(
-            margin: const EdgeInsets.only(left: 6),
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-            constraints: const BoxConstraints(minWidth: 20),
-            decoration: BoxDecoration(color: pref.muted ? vc.muted : vc.badge, borderRadius: BorderRadius.circular(12)),
-            child: Text(chat.unread > 0 ? '${chat.unread}' : '', textAlign: TextAlign.center, style: TextStyle(color: vc.badgeInk, fontSize: 12, fontWeight: FontWeight.w700)),
-          ),
+        if (tick != Tick.none) Padding(padding: const EdgeInsets.only(right: 3), child: Ticks(tick, size: 15)),
+        Expanded(child: Text(app.lastPreview(chat), maxLines: 1, overflow: TextOverflow.ellipsis)),
         ?trailing,
+      ]),
+      trailing: Column(crossAxisAlignment: CrossAxisAlignment.end, mainAxisSize: MainAxisSize.min, children: [
+        Text(fmtListTime(chat.lastMessageAt), style: TextStyle(fontSize: 11, color: unread && !pref.muted ? vc.accent : vc.muted, fontWeight: unread ? FontWeight.w600 : null)),
+        if (unread) Padding(padding: const EdgeInsets.only(top: 4), child: SoftBadge(chat.unread, muted: pref.muted)),
       ]),
     );
   }
@@ -482,51 +453,53 @@ class _UpdatesTab extends StatelessWidget {
     final vc = context.vc;
     final list = app.announcements;
     return Scaffold(
-      appBar: AppBar(title: Text(t('Updates'), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 28))),
+      appBar: SoftHeader(title: t('Updates'), actions: [
+        SoftIconButton(tooltip: t('Add status'), icon: Icons.photo_camera_rounded, onTap: () => addStatus(context)),
+      ]),
       body: RefreshIndicator(
         onRefresh: () => Future.wait([app.loadAnnouncements(), app.status.load(force: true)]),
-        child: ListView(physics: const AlwaysScrollableScrollPhysics(), padding: EdgeInsets.only(bottom: _navSpace(context)), children: [
+        child: ListView(physics: const AlwaysScrollableScrollPhysics(), padding: EdgeInsets.fromLTRB(18, 8, 18, _navSpace(context)), children: [
           const StatusSection(),
-          const Divider(height: 24),
-          Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 8), child: Text(t('Announcements'), style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16))),
+          SoftHeading(t('Announcements'), padding: const EdgeInsets.fromLTRB(4, 10, 4, 14)),
           if (list.isEmpty) Padding(padding: const EdgeInsets.all(24), child: Center(child: Text(t('No updates yet.'), style: TextStyle(color: vc.muted)))),
           for (final a in list)
-            Container(
-              margin: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.surfaceContainerHigh,
-                borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: a['is_read'] == true ? vc.stroke : Theme.of(context).colorScheme.onSurface.withValues(alpha: .4)),
-              ),
-              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Container(
-                  width: 44,
-                  height: 44,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(color: Theme.of(context).colorScheme.onSurface, shape: BoxShape.circle),
-                  child: Text('V', style: TextStyle(color: Theme.of(context).colorScheme.surface, fontWeight: FontWeight.w800, fontSize: 20)),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Row(children: [
-                      Expanded(
-                        child: Row(children: [
-                          Text(t('Vayro Official'), style: const TextStyle(fontWeight: FontWeight.w600)),
-                          const SizedBox(width: 4),
-                          Icon(Icons.verified_rounded, size: 14, color: vc.read),
-                        ]),
-                      ),
-                      Text(fmtListTime(parseTs(a['created_at'])), style: TextStyle(color: vc.muted, fontSize: 12)),
-                    ]),
-                    const SizedBox(height: 4),
-                    Text('${a['title'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.w600)),
-                    const SizedBox(height: 2),
-                    Text('${a['body'] ?? ''}', style: TextStyle(color: vc.muted)),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 13),
+              child: SoftBox(
+                padding: const EdgeInsets.all(12),
+                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Stack(clipBehavior: Clip.none, children: [
+                    Container(
+                      width: 46,
+                      height: 46,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(color: vc.accent, shape: BoxShape.circle),
+                      child: const Text('V', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 20)),
+                    ),
+                    if (a['is_read'] != true)
+                      Positioned(right: -1, top: -1, child: Container(width: 12, height: 12, decoration: BoxDecoration(color: vc.accent, shape: BoxShape.circle, border: Border.all(color: vc.bg, width: 2)))),
                   ]),
-                ),
-              ]),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Row(children: [
+                        Expanded(
+                          child: Row(children: [
+                            Flexible(child: Text(t('Vayro Official'), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15))),
+                            const SizedBox(width: 4),
+                            Icon(Icons.verified_rounded, size: 14, color: vc.accent),
+                          ]),
+                        ),
+                        Text(fmtListTime(parseTs(a['created_at'])), style: TextStyle(color: vc.muted, fontSize: 11)),
+                      ]),
+                      const SizedBox(height: 4),
+                      Text('${a['title'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.w600)),
+                      const SizedBox(height: 2),
+                      Text('${a['body'] ?? ''}', style: TextStyle(color: vc.muted)),
+                    ]),
+                  ),
+                ]),
+              ),
             ),
         ]),
       ),
@@ -536,69 +509,92 @@ class _UpdatesTab extends StatelessWidget {
 
 // ---------------------------------------------------------------- Calls
 /// Recent calls on this phone (the website keeps its own list per browser).
-class _CallsTab extends StatelessWidget {
+class _CallsTab extends StatefulWidget {
   const _CallsTab();
+  @override
+  State<_CallsTab> createState() => _CallsTabState();
+}
+
+class _CallsTabState extends State<_CallsTab> {
+  int _filter = 0; // 0 All, 1 Missed
+
+  /// ➕ New call: pick a contact from the one-to-one chats.
+  Future<void> _newCall(VayroApp app) async {
+    final people = [
+      for (final c in app.visibleChats())
+        if (!c.isGroup && c.peerId != null && !app.isBlocked(c.peerId)) c.peerId!,
+    ];
+    if (people.isEmpty) return toast(context, t('No calls yet. Start one from a chat.'));
+    final uid = await actionSheet<String>(context, [for (final u in people) SheetAction(u, Icons.call_rounded, app.nameOf(u))], header: t('New call'));
+    if (uid != null && mounted) await startCall(context, uid, video: false);
+  }
+
   @override
   Widget build(BuildContext context) {
     final vc = context.vc;
     final app = context.watch<VayroApp>();
     final cm = context.watch<CallManager>();
-    final log = cm.log;
+    final log = _filter == 1 ? cm.log.where((e) => e.missed).toList() : cm.log;
     return Scaffold(
-      appBar: AppBar(
-        title: Text(t('Calls'), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 28)),
+      appBar: SoftHeader(
+        title: t('Calls'),
         actions: [
-          if (log.isNotEmpty)
-            PopupMenuButton<String>(
-              onSelected: (v) async {
-                if (v == 'clear' && await confirm(context, title: t('Clear call log?'), ok: t('Clear'), danger: true)) await cm.clearLog();
+          if (cm.log.isNotEmpty)
+            SoftIconButton(
+              tooltip: t('Clear call log'),
+              icon: Icons.delete_outline_rounded,
+              onTap: () async {
+                if (await confirm(context, title: t('Clear call log?'), ok: t('Clear'), danger: true)) await cm.clearLog();
               },
-              itemBuilder: (_) => [PopupMenuItem(value: 'clear', child: Text(t('Clear call log')))],
             ),
+          SoftIconButton(tooltip: t('New call'), icon: Icons.add_rounded, onTap: () => _newCall(app)),
         ],
       ),
-      body: log.isEmpty
-          ? Center(
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(32, 0, 32, _navSpace(context)),
-                child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  Icon(Icons.call_outlined, size: 48, color: vc.muted),
-                  const SizedBox(height: 12),
-                  Text(t('No calls yet. Start one from a chat.'), textAlign: TextAlign.center, style: TextStyle(color: vc.muted)),
-                ]),
-              ),
-            )
-          : ListView.builder(
-              padding: EdgeInsets.only(bottom: _navSpace(context)),
-              itemCount: log.length + 1,
-              itemBuilder: (_, i) {
-                if (i == 0) return Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 6), child: Text(t('Recent'), style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16)));
-                final e = log[i - 1];
-                final p = app.profiles[e.peer];
-                final name = app.nameOf(e.peer);
-                final dir = e.out ? t('Outgoing') : e.missed ? t('Missed') : t('Incoming');
-                return ListTile(
-                  leading: Avatar(name: name, url: app.avatarUrl(p), id: e.peer, size: 46),
-                  title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w600, color: e.missed ? vc.danger : null)),
-                  subtitle: Row(children: [
-                    Icon(e.out ? Icons.call_made_rounded : (e.missed ? Icons.call_missed_rounded : Icons.call_received_rounded), size: 15, color: e.missed ? vc.danger : vc.muted),
-                    const SizedBox(width: 4),
-                    Flexible(
-                      child: Text('$dir${e.dur > 0 ? ' · ${fmtDur(e.dur)}' : ''} · ${fmtListTime(e.at)}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: vc.muted)),
-                    ),
-                  ]),
-                  trailing: IconButton(
-                    tooltip: t('Call'),
-                    icon: Icon(e.video ? Icons.videocam_outlined : Icons.call_outlined),
-                    onPressed: () => startCall(context, e.peer, video: e.video),
-                  ),
-                  onTap: () {
-                    final c = app.chats.values.where((c) => !c.isGroup && c.peerId == e.peer).firstOrNull;
-                    if (c != null) openChat(context, c);
-                  },
-                );
-              },
+      body: ListView(
+        padding: EdgeInsets.fromLTRB(18, 8, 18, _navSpace(context)),
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(bottom: 16),
+            child: SoftSegment(labels: [t('All'), t('Missed')], index: _filter, onChanged: (i) => setState(() => _filter = i)),
+          ),
+          if (log.isEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 60, 14, 0),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                SoftIconWell(icon: Icons.call_rounded, size: 64, color: vc.muted),
+                const SizedBox(height: 14),
+                Text(t('No calls yet. Start one from a chat.'), textAlign: TextAlign.center, style: TextStyle(color: vc.muted)),
+              ]),
             ),
+          for (final e in log)
+            Builder(builder: (context) {
+              final p = app.profiles[e.peer];
+              final name = app.nameOf(e.peer);
+              final dir = e.out ? t('Outgoing') : e.missed ? t('Missed') : t('Incoming');
+              return SoftRow(
+                leading: Avatar(name: name, url: app.avatarUrl(p), id: e.peer, size: 46),
+                title: Text(name),
+                titleColor: e.missed ? vc.danger : null,
+                subtitle: Row(children: [
+                  Icon(e.out ? Icons.call_made_rounded : (e.missed ? Icons.call_missed_rounded : Icons.call_received_rounded), size: 15, color: e.missed ? vc.danger : vc.muted),
+                  const SizedBox(width: 4),
+                  Flexible(child: Text('$dir${e.dur > 0 ? ' · ${fmtDur(e.dur)}' : ''} · ${fmtListTime(e.at)}', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                ]),
+                trailing: SoftIconButton(
+                  size: 38,
+                  tooltip: t('Call'),
+                  icon: e.video ? Icons.videocam_rounded : Icons.call_rounded,
+                  color: vc.accent,
+                  onTap: () => startCall(context, e.peer, video: e.video),
+                ),
+                onTap: () {
+                  final c = app.chats.values.where((c) => !c.isGroup && c.peerId == e.peer).firstOrNull;
+                  if (c != null) openChat(context, c);
+                },
+              );
+            }),
+        ],
+      ),
     );
   }
 }

@@ -28,7 +28,7 @@ class GlassNavBar extends StatefulWidget {
   final int index;
   final ValueChanged<int> onTap;
 
-  static const height = 66.0;
+  static const height = 68.0;
 
   @override
   State<GlassNavBar> createState() => _GlassNavBarState();
@@ -94,7 +94,7 @@ class _GlassNavBarState extends State<GlassNavBar> with SingleTickerProviderStat
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final vc = context.vc;
-    final ink = dark ? vc.chipOnText : vc.accent; // WhatsApp: active tab in green
+    final ink = vc.accent; // soft design: the active tab is coral and bold
     final bottom = MediaQuery.paddingOf(context).bottom;
     final n = widget.tabs.length;
     _edges();
@@ -106,23 +106,24 @@ class _GlassNavBarState extends State<GlassNavBar> with SingleTickerProviderStat
 
     return Padding(
       padding: EdgeInsets.fromLTRB(14, 0, 14, bottom > 0 ? bottom : 12),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(32),
+      // Liquid glass bar of the reference: a clear tint over a light blur,
+      // bright rims, and a soft drop shadow.
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(34),
+          boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: dark ? .45 : .18), blurRadius: 30, offset: const Offset(0, 10))],
+        ),
+        child: ClipRRect(
+        borderRadius: BorderRadius.circular(34),
         child: BackdropFilter(
-          filter: ui.ImageFilter.blur(sigmaX: 26, sigmaY: 26),
+          filter: ui.ImageFilter.blur(sigmaX: 9, sigmaY: 9),
           child: Container(
             height: GlassNavBar.height,
+            padding: const EdgeInsets.all(5),
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(32),
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: dark
-                    ? [const Color(0x6B2A2A2C), const Color(0x8C0A0A0A)]
-                    : [const Color(0xB3FFFFFF), const Color(0x99F3F1EC)],
-              ),
-              border: Border.all(color: dark ? const Color(0x24FFFFFF) : const Color(0x14000000)),
-              boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: dark ? .5 : .12), blurRadius: 24, offset: const Offset(0, 8))],
+              borderRadius: BorderRadius.circular(34),
+              color: Color.alphaBlend(vc.glass, vc.bg.withValues(alpha: .55)),
+              border: Border.all(color: Colors.white.withValues(alpha: dark ? .12 : .6), width: 1.2),
             ),
             child: LayoutBuilder(builder: (context, box) {
               final tw = box.maxWidth / n;
@@ -145,10 +146,10 @@ class _GlassNavBarState extends State<GlassNavBar> with SingleTickerProviderStat
                 child: Stack(children: [
                   // The liquid glass selector.
                   Positioned(
-                    left: _l * tw + 4,
-                    width: math.max(0, (_r - _l) * tw - 8),
-                    top: 6,
-                    bottom: 6,
+                    left: _l * tw,
+                    width: math.max(0, (_r - _l) * tw),
+                    top: 0,
+                    bottom: 0,
                     child: Transform.scale(
                       scaleX: 1 + .04 * bulge,
                       scaleY: 1 + .10 * bulge,
@@ -176,6 +177,7 @@ class _GlassNavBarState extends State<GlassNavBar> with SingleTickerProviderStat
           ),
         ),
       ),
+      ),
     );
   }
 }
@@ -190,18 +192,24 @@ class _GlassDrop extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return DecoratedBox(
+      // The glass pill (#pill): almost clear, a white rim, a 135° shine and
+      // a soft shadow under it.
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(26),
+        borderRadius: BorderRadius.circular(30),
         gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: dark
-              ? [Color.lerp(const Color(0x30FFFFFF), const Color(0x44FFFFFF), lifted)!, const Color(0x14FFFFFF)]
-              : [Color.lerp(const Color(0x14000000), const Color(0x0A000000), lifted)!, Color.lerp(const Color(0x10000000), const Color(0x08000000), lifted)!],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          stops: const [0, .3, .7, 1],
+          colors: [
+            Colors.white.withValues(alpha: (dark ? .18 : .45) + .1 * lifted),
+            Colors.white.withValues(alpha: dark ? .03 : .06),
+            Colors.white.withValues(alpha: dark ? .03 : .06),
+            Colors.white.withValues(alpha: dark ? .12 : .28),
+          ],
         ),
-        border: Border.all(color: dark ? const Color(0x33FFFFFF) : Color.lerp(const Color(0x0D000000), const Color(0xCCFFFFFF), lifted)!, width: 1),
+        border: Border.all(color: Colors.white.withValues(alpha: dark ? .35 : .9), width: 1.4),
         boxShadow: [
-          BoxShadow(color: Colors.black.withValues(alpha: (dark ? .35 : .08) + .08 * lifted), blurRadius: 10 + 8 * lifted, offset: Offset(0, 2 + 2 * lifted)),
+          BoxShadow(color: Colors.black.withValues(alpha: .18 + .06 * lifted), blurRadius: 16, offset: const Offset(0, 6)),
         ],
       ),
     );
@@ -218,7 +226,7 @@ class _TabButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = active ? ink : muted;
-    final icon = tab.leading ?? Icon(active ? tab.activeIcon : tab.icon, size: 25, color: color);
+    final icon = tab.leading ?? AnimatedScale(scale: active ? 1.18 : 1, duration: const Duration(milliseconds: 300), child: Icon(active ? tab.activeIcon : tab.icon, size: 21, color: color));
     return Semantics(
       selected: active,
       button: true,
@@ -229,7 +237,7 @@ class _TabButton extends StatelessWidget {
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 220),
           curve: Curves.easeOut,
-          margin: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+          margin: EdgeInsets.zero,
           decoration: BoxDecoration(color: active ? pill : Colors.transparent, borderRadius: BorderRadius.circular(26)),
           child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
             Stack(clipBehavior: Clip.none, children: [
@@ -246,8 +254,8 @@ class _TabButton extends StatelessWidget {
                   ),
                 ),
             ]),
-            const SizedBox(height: 2),
-            Text(tab.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: color, fontWeight: active ? FontWeight.w600 : FontWeight.w500)),
+            const SizedBox(height: 3),
+            Text(tab.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: color, fontWeight: active ? FontWeight.w700 : FontWeight.w400)),
           ]),
         ),
       ),
