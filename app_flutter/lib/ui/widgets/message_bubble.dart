@@ -20,6 +20,7 @@ import '../../i18n/i18n.dart';
 import '../../util/format.dart';
 import '../theme.dart';
 import 'common.dart';
+import 'soft.dart';
 import 'voice.dart';
 
 class MessageBubble extends StatelessWidget {
@@ -97,7 +98,9 @@ class MessageBubble extends StatelessWidget {
           child: Container(
           margin: const EdgeInsets.only(bottom: 4),
           padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
-          decoration: BoxDecoration(color: fg.withValues(alpha: .08), borderRadius: BorderRadius.circular(8), border: Border(left: BorderSide(color: fg.withValues(alpha: .5), width: 3))),
+          // Quote (CSS `.quote.in`): pressed in, coral bar on the left.
+          decoration: ShapeDecoration(color: vc.bg, shape: SoftInsetBorder(hi: vc.hi, lo: vc.lo, radius: 8)),
+          foregroundDecoration: BoxDecoration(border: Border(left: BorderSide(color: vc.accent, width: 3))),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text('${rq['s'] ?? ''}', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12, color: fg)),
             Text('${rq['t'] ?? ''}', maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: muted)),
@@ -172,10 +175,9 @@ class MessageBubble extends StatelessWidget {
       ));
     }
 
-    final r = const Radius.circular(18);
-    final tail = const Radius.circular(6);
+    // Soft bubbles (CSS `.msg`): mine raised, theirs pressed in, 18 px corners.
     return Padding(
-      padding: EdgeInsets.only(top: groupStart ? 6 : 1.5),
+      padding: EdgeInsets.only(top: groupStart ? 14 : 9),
       child: Align(
         alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
         child: _withReactions(context, GestureDetector(
@@ -185,18 +187,12 @@ class MessageBubble extends StatelessWidget {
             constraints: BoxConstraints(
                 maxWidth: m.kind == 'image' && m.media != null && !m.isP2p && notice == null
                     ? imageBubbleSize(MediaQuery.sizeOf(context), 1, 1).width + (mediaOnly ? 6 : 20)
-                    : MediaQuery.sizeOf(context).width * .8),
+                    : MediaQuery.sizeOf(context).width * .78),
             child: Container(
-              padding: mediaOnly ? const EdgeInsets.all(3) : const EdgeInsets.fromLTRB(10, 7, 10, 5),
-              decoration: BoxDecoration(
+              padding: mediaOnly ? const EdgeInsets.all(4) : const EdgeInsets.fromLTRB(15, 10, 15, 8),
+              decoration: ShapeDecoration(
                 color: bg,
-                borderRadius: BorderRadius.only(
-                  topLeft: !mine && groupStart ? tail : r,
-                  topRight: mine && groupStart ? tail : r,
-                  bottomLeft: r,
-                  bottomRight: r,
-                ),
-                border: mine ? null : Border.all(color: vc.stroke),
+                shape: mine ? SoftRaisedBorder(hi: vc.hi, lo: vc.lo, radius: 18) : SoftInsetBorder(hi: vc.hi, lo: vc.lo, radius: 18),
               ),
               child: m.media == null
                   // As wide as the widest line (text + time, quote, name), never wider.
@@ -222,17 +218,13 @@ class MessageBubble extends StatelessWidget {
       child: Container(
         margin: EdgeInsets.only(left: mine ? 0 : 10, right: mine ? 10 : 0),
         padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-        decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.surfaceContainerHighest,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: Theme.of(context).scaffoldBackgroundColor, width: 2),
-        ),
+        decoration: softDecoration(context, radius: 12),
         child: Text('${counts.keys.take(3).join()}${total > 1 ? ' $total' : ''}', style: TextStyle(fontSize: 13, color: vc.muted)),
       ),
     );
     return Column(crossAxisAlignment: mine ? CrossAxisAlignment.end : CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
       bubble,
-      Transform.translate(offset: const Offset(0, -4), child: chip),
+      Transform.translate(offset: const Offset(0, -8), child: chip),
     ]);
   }
 

@@ -514,7 +514,7 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
         ),
         if (meta?.isAdmin == true)
           ListTile(
-            leading: CircleAvatar(backgroundColor: const Color(0xFF25D366), child: const Icon(Icons.person_add_alt_1_rounded, color: Colors.white)),
+            leading: CircleAvatar(backgroundColor: const Color(0xFFF04E3E), child: const Icon(Icons.person_add_alt_1_rounded, color: Colors.white)),
             title: Text(t('Add members')),
             onTap: _busy ? null : _add,
           ),

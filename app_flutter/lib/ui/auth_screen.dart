@@ -6,6 +6,7 @@ import '../config.dart';
 import '../data/vayro_app.dart';
 import '../i18n/i18n.dart';
 import 'theme.dart';
+import 'widgets/soft.dart';
 
 /// What the sign-in screen needs; [VayroApp] in the app, a fake in tests.
 abstract class AuthBackend {
@@ -111,7 +112,7 @@ class _AuthScreenState extends State<AuthScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Icon(Icons.mark_email_read_rounded, size: 56),
+        const SoftOrb(icon: Icons.mark_email_read_rounded),
         const SizedBox(height: 12),
         Text(
           t('Check your email'),
@@ -171,16 +172,20 @@ class _AuthScreenState extends State<AuthScreen> {
         child: Center(
           child: SingleChildScrollView(
             padding: const EdgeInsets.all(24),
+            // Soft login card (CSS `.card.up`, 34 px corners).
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 420),
-              child: AutofillGroup(
+              child: SoftBox(
+                radius: 34,
+                padding: const EdgeInsets.fromLTRB(22, 26, 22, 22),
+                child: AutofillGroup(
                 child: _codeSentTo != null
                     ? _codeStep(context)
                     : Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          const Icon(Icons.forum_rounded, size: 56),
-                          const SizedBox(height: 12),
+                          const SoftOrb(icon: Icons.lock_rounded),
+                          const SizedBox(height: 18),
                           Text(
                             VayroConfig.appName,
                             textAlign: TextAlign.center,
@@ -195,25 +200,11 @@ class _AuthScreenState extends State<AuthScreen> {
                           _perk(Icons.lock_rounded, t('End-to-end encrypted messages, media & calls')),
                           _perk(Icons.shield_rounded, t('No ads. No tracking. Media auto-deletes from the server')),
                           const SizedBox(height: 20),
-                          SegmentedButton<AuthMode>(
-                            showSelectedIcon: false,
-                            segments: [
-                              ButtonSegment(
-                                value: AuthMode.signin,
-                                label: Text(t('Sign in'), maxLines: 1, overflow: TextOverflow.ellipsis),
-                              ),
-                              ButtonSegment(
-                                value: AuthMode.signup,
-                                label: Text(t('Create account'), maxLines: 1, overflow: TextOverflow.ellipsis),
-                              ),
-                              ButtonSegment(
-                                value: AuthMode.code,
-                                label: Text(t('Email code'), maxLines: 1, overflow: TextOverflow.ellipsis),
-                              ),
-                            ],
-                            selected: {_mode},
-                            onSelectionChanged: (s) => setState(() {
-                              _mode = s.first;
+                          SoftSegment(
+                            labels: [t('Sign in'), t('Create account'), t('Email code')],
+                            index: AuthMode.values.indexOf(_mode),
+                            onChanged: (i) => setState(() {
+                              _mode = AuthMode.values[i];
                               _msg = null;
                             }),
                           ),
@@ -277,6 +268,7 @@ class _AuthScreenState extends State<AuthScreen> {
                         ],
                       ),
               ),
+              ),
             ),
           ),
         ),
@@ -288,7 +280,7 @@ class _AuthScreenState extends State<AuthScreen> {
     padding: const EdgeInsets.symmetric(vertical: 4),
     child: Row(
       children: [
-        Icon(icon, size: 16),
+        Icon(icon, size: 16, color: context.vc.accent),
         const SizedBox(width: 8),
         Expanded(child: Text(text)),
       ],

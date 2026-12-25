@@ -1,4 +1,3 @@
-import 'dart:ui' as ui;
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -27,6 +26,7 @@ import 'theme.dart';
 import 'whats_new_sheet.dart';
 import 'update_card.dart';
 import 'widgets/common.dart';
+import 'widgets/soft.dart';
 
 /// One row of the You tab (and of its search).
 class YouItem {
@@ -153,119 +153,72 @@ class _YouTabState extends State<YouTab> {
   Widget build(BuildContext context) {
     final app = context.watch<VayroApp>();
     final vc = context.vc;
-    final ink = Theme.of(context).colorScheme.onSurface;
     final p = app.profile;
     final name = p?.name ?? '';
     final about = (p?.about ?? '').trim();
-    final top = MediaQuery.paddingOf(context).top;
     final sections = youSections(context, app);
+    final mode = context.watch<ValueNotifier<ThemeMode>>();
 
     return Scaffold(
-      body: Stack(children: [
-        CustomScrollView(controller: _scroll, slivers: [
-          SliverToBoxAdapter(child: SizedBox(height: top + 70)),
-          SliverToBoxAdapter(
-            child: Column(children: [
-              if (about.isNotEmpty) ThoughtBubble(text: about, onTap: () => _editProfile(context)) else const SizedBox(height: 12),
-              GestureDetector(
-                onTap: () => _editProfile(context),
-                child: Avatar(name: name, url: app.avatarUrl(p), id: p?.id, size: 136),
-              ),
-              const SizedBox(height: 18),
-              InkWell(
-                borderRadius: BorderRadius.circular(12),
+      appBar: SoftHeader(title: t('You'), actions: [
+        SoftIconButton(tooltip: t('Search'), icon: Icons.search_rounded, onTap: () => _push(context, const YouSearchScreen())),
+        SoftIconButton(tooltip: t('Invite a friend'), icon: Icons.ios_share_rounded, onTap: () => inviteFriend(context)),
+        // 🌓 Light / dark, saved like Appearance → Theme.
+        SoftIconButton(
+          tooltip: t('Theme'),
+          icon: Icons.contrast_rounded,
+          onTap: () {
+            final next = Theme.of(context).brightness == Brightness.dark ? ThemeMode.light : ThemeMode.dark;
+            mode.value = next;
+            SecureStore.write('vayro.theme', next.name);
+          },
+        ),
+      ]),
+      body: CustomScrollView(controller: _scroll, slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(18, 8, 18, 0),
+          sliver: SliverToBoxAdapter(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              SoftRow(
+                leading: GestureDetector(onTap: () => _editProfile(context), child: Avatar(name: name, url: app.avatarUrl(p), id: p?.id, size: 46)),
+                title: Text(name),
+                subtitle: Text(about.isNotEmpty ? about : ((p?.username ?? '').isNotEmpty ? '@${p!.username}' : (app.me?.email ?? ''))),
+                trailing: IconButton(tooltip: t('Edit profile'), icon: Icon(Icons.edit_rounded, color: vc.muted, size: 20), onPressed: () => _editProfile(context)),
                 onTap: () => _accountSheet(app),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 2),
-                  child: Row(mainAxisSize: MainAxisSize.min, children: [
-                    Flexible(child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w700, letterSpacing: -.5))),
-                    const SizedBox(width: 4),
-                    Icon(Icons.keyboard_arrow_down_rounded, size: 30, color: ink),
-                  ]),
-                ),
               ),
-              if ((p?.username ?? '').isNotEmpty) Text('@${p!.username}', style: TextStyle(color: vc.muted, fontSize: 15)),
-              const SizedBox(height: 18),
               const UpdateBanner(),
             ]),
           ),
-          for (final s in sections) SliverToBoxAdapter(child: YouCard(items: s)),
-          if (_yg.isNotEmpty) SliverToBoxAdapter(child: AlsoFromYgCard(apps: _yg, onOpen: (url) => _openUrl(context, url))),
-          const SliverToBoxAdapter(child: UpdateCard()),
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(32, 8, 32, 8),
-              child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                Icon(Icons.lock_outline_rounded, size: 13, color: vc.muted),
-                const SizedBox(width: 4),
-                Flexible(child: Text(t('Messages and files are end-to-end encrypted on your phone. The server only stores locked data.'), textAlign: TextAlign.center, style: TextStyle(color: vc.muted, fontSize: 12))),
-              ]),
-            ),
-          ),
-          SliverToBoxAdapter(child: SizedBox(height: widget.bottomPadding)),
-        ]),
-        // Top bar: fades in a frosted strip and the name once the header scrolls away.
-        Positioned(
-          left: 0,
-          right: 0,
-          top: 0,
-          child: _TopBar(
-            collapsed: _collapsed,
-            name: name,
-            onSearch: () => _push(context, const YouSearchScreen()),
-            onShare: () => inviteFriend(context),
-            onEdit: () => _editProfile(context),
+        ),
+        for (final s in sections) SliverToBoxAdapter(child: YouCard(items: s)),
+        if (_yg.isNotEmpty) SliverToBoxAdapter(child: AlsoFromYgCard(apps: _yg, onOpen: (url) => _openUrl(context, url))),
+        const SliverToBoxAdapter(child: UpdateCard()),
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(32, 8, 32, 8),
+            child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              Icon(Icons.lock_outline_rounded, size: 13, color: vc.muted),
+              const SizedBox(width: 4),
+              Flexible(child: Text(t('Messages and files are end-to-end encrypted on your phone. The server only stores locked data.'), textAlign: TextAlign.center, style: TextStyle(color: vc.muted, fontSize: 12))),
+            ]),
           ),
         ),
+        SliverToBoxAdapter(child: SizedBox(height: widget.bottomPadding)),
       ]),
     );
   }
 }
 
-class _TopBar extends StatelessWidget {
-  const _TopBar({required this.collapsed, required this.name, required this.onSearch, required this.onShare, required this.onEdit});
-  final bool collapsed;
-  final String name;
-  final VoidCallback onSearch, onShare, onEdit;
-
-  @override
-  Widget build(BuildContext context) {
-    final top = MediaQuery.paddingOf(context).top;
-    final bg = Theme.of(context).scaffoldBackgroundColor;
-    return ClipRect(
-      child: BackdropFilter(
-        filter: ui.ImageFilter.blur(sigmaX: collapsed ? 18 : 0, sigmaY: collapsed ? 18 : 0),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          padding: EdgeInsets.fromLTRB(14, top + 8, 14, 8),
-          color: collapsed ? bg.withValues(alpha: .72) : bg.withValues(alpha: 0),
-          child: Row(children: [
-            GlassCircleButton(icon: Icons.search_rounded, tooltip: t('Search'), onTap: onSearch),
-            Expanded(
-              child: AnimatedOpacity(
-                opacity: collapsed ? 1 : 0,
-                duration: const Duration(milliseconds: 180),
-                child: Text(name, textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-              ),
-            ),
-            GlassPill(children: [
-              IconButton(tooltip: t('Invite a friend'), icon: const Icon(Icons.ios_share_rounded), onPressed: onShare),
-              IconButton(tooltip: t('Edit profile'), icon: const Icon(Icons.edit_outlined), onPressed: onEdit),
-            ]),
-          ]),
-        ),
-      ),
-    );
-  }
-}
-
+/// Raised soft surface (CSS `.up`) for the round buttons and the bubble.
 BoxDecoration _glass(BuildContext context, {required BorderRadius radius}) {
-  final dark = Theme.of(context).brightness == Brightness.dark;
+  final vc = context.vc;
   return BoxDecoration(
     borderRadius: radius,
-    color: dark ? const Color(0xFF1C1C1E) : Colors.white,
-    border: Border.all(color: dark ? const Color(0x24FFFFFF) : const Color(0x0F000000)),
-    boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: dark ? .45 : .08), blurRadius: 18, offset: const Offset(0, 4))],
+    color: vc.bg,
+    boxShadow: [
+      BoxShadow(color: vc.lo, offset: const Offset(5, 5), blurRadius: 10),
+      BoxShadow(color: vc.hi, offset: const Offset(-5, -5), blurRadius: 10),
+    ],
   );
 }
 
@@ -332,72 +285,40 @@ class YouCard extends StatelessWidget {
   const YouCard({super.key, required this.items});
   final List<YouItem> items;
   @override
-  Widget build(BuildContext context) {
-    final card = Theme.of(context).colorScheme.surfaceContainerHigh;
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    return Container(
-      margin: const EdgeInsets.fromLTRB(16, 8, 16, 14),
-      decoration: BoxDecoration(
-        color: card,
-        borderRadius: BorderRadius.circular(26),
-        border: dark ? Border.all(color: const Color(0x14FFFFFF)) : null,
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Column(children: [
-        for (var i = 0; i < items.length; i++) ...[
-          if (i > 0) const Divider(indent: 60, endIndent: 16, height: 1),
-          YouRow(item: items[i]),
-        ],
-      ]),
-    );
-  }
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(18, 0, 18, 8),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [for (final it in items) YouRow(item: it)]),
+      );
 }
 
+/// One settings row as a raised card: a pressed-in icon circle, the label,
+/// its value or count, and › (CSS `.row` in the reference's You tab).
 class YouRow extends StatelessWidget {
   const YouRow({super.key, required this.item});
   final YouItem item;
   @override
   Widget build(BuildContext context) {
     final vc = context.vc;
-    final ink = item.danger ? vc.danger : Theme.of(context).colorScheme.onSurface;
-    return InkWell(
+    final ink = item.danger ? vc.danger : vc.text;
+    return SoftRow(
       onTap: () {
         HapticFeedback.selectionClick();
         item.onTap(context);
       },
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 56),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(18, 10, 14, 10),
-          child: Row(children: [
-            Icon(item.icon, size: 26, color: ink),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(item.label, style: TextStyle(fontSize: 17, color: ink)),
-                if (item.subtitle != null) Padding(padding: const EdgeInsets.only(top: 2), child: Text(item.subtitle!, style: TextStyle(color: vc.muted, fontSize: 13, fontFamily: item.icon == Icons.key_rounded ? 'monospace' : null))),
-              ]),
-            ),
-            if (item.value != null)
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 150),
-                child: Padding(padding: const EdgeInsets.only(left: 8), child: Text(item.value!, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: vc.muted, fontSize: 16))),
-              ),
-            if (item.badge > 0)
-              Container(
-                margin: const EdgeInsets.only(left: 8),
-                constraints: const BoxConstraints(minWidth: 26),
-                height: 26,
-                padding: const EdgeInsets.symmetric(horizontal: 7),
-                alignment: Alignment.center,
-                decoration: BoxDecoration(color: vc.muted, borderRadius: BorderRadius.circular(13)),
-                child: Text(item.badge > 99 ? '99+' : '${item.badge}', style: TextStyle(color: Theme.of(context).colorScheme.surface, fontWeight: FontWeight.w700, fontSize: 13)),
-              ),
-            const SizedBox(width: 6),
-            Icon(item.external ? Icons.north_east_rounded : Icons.chevron_right_rounded, color: vc.muted, size: item.external ? 20 : 24),
-          ]),
-        ),
-      ),
+      leading: SoftIconWell(icon: item.icon, color: ink),
+      title: Text(item.label),
+      titleColor: ink,
+      subtitle: item.subtitle == null ? null : Text(item.subtitle!, style: TextStyle(fontFamily: item.icon == Icons.key_rounded ? 'monospace' : null)),
+      trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+        if (item.value != null)
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 130),
+            child: Text(item.value!, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: vc.muted, fontSize: 14)),
+          ),
+        if (item.badge > 0) Padding(padding: const EdgeInsets.only(left: 6), child: SoftBadge(item.badge)),
+        const SizedBox(width: 4),
+        Icon(item.external ? Icons.north_east_rounded : Icons.chevron_right_rounded, color: vc.muted, size: item.external ? 18 : 22),
+      ]),
     );
   }
 }
@@ -411,19 +332,13 @@ class AlsoFromYgCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (apps.isEmpty) return const SizedBox.shrink();
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final circle = context.vc.field;
-    final ink = Theme.of(context).colorScheme.onSurface;
+    final ink = context.vc.text;
     return Container(
-      margin: const EdgeInsets.fromLTRB(16, 8, 16, 14),
+      margin: const EdgeInsets.fromLTRB(18, 4, 18, 14),
       padding: const EdgeInsets.fromLTRB(0, 16, 0, 14),
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surfaceContainerHigh,
-        borderRadius: BorderRadius.circular(26),
-        border: dark ? Border.all(color: const Color(0x14FFFFFF)) : null,
-      ),
+      decoration: softDecoration(context, radius: 20),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: Text(t('Also from {name}', {'name': 'YG'}), style: const TextStyle(fontSize: 17))),
+        Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: Text(t('Also from {name}', {'name': 'YG'}), style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700))),
         const SizedBox(height: 12),
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
@@ -437,15 +352,11 @@ class AlsoFromYgCard extends StatelessWidget {
                   width: 84,
                   child: Column(children: [
                     const SizedBox(height: 4),
-                    Container(
-                      width: 56,
-                      height: 56,
-                      decoration: BoxDecoration(color: circle, shape: BoxShape.circle),
-                      clipBehavior: Clip.antiAlias,
-                      alignment: Alignment.center,
+                    SoftIconWell(
+                      size: 56,
                       child: a.logoUrl == null
                           ? Icon(a.icon, size: 28, color: ink)
-                          : Image.network(a.logoUrl!, width: 56, height: 56, fit: BoxFit.cover, errorBuilder: (_, _, _) => Icon(a.icon, size: 28, color: ink)),
+                          : ClipOval(child: Image.network(a.logoUrl!, width: 48, height: 48, fit: BoxFit.cover, errorBuilder: (_, _, _) => Icon(a.icon, size: 28, color: ink))),
                     ),
                     const SizedBox(height: 8),
                     Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center, style: const TextStyle(fontSize: 14)),
@@ -468,8 +379,8 @@ class _Page extends StatelessWidget {
   final List<Widget> children;
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600))),
-        body: ListView(padding: const EdgeInsets.only(top: 4, bottom: 24), children: children),
+        appBar: softAppBar(context, title),
+        body: ListView(padding: const EdgeInsets.only(top: 8, bottom: 24), children: children),
       );
 }
 

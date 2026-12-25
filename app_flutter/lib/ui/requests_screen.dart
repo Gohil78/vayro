@@ -7,6 +7,7 @@ import '../i18n/i18n.dart';
 import 'hidden_chats.dart';
 import 'theme.dart';
 import 'widgets/common.dart';
+import 'widgets/soft.dart';
 
 /// Open the one-to-one chat with [uid], or send a request when their account
 /// is private ("Request sent").
@@ -59,40 +60,44 @@ class _RequestsScreenState extends State<RequestsScreen> {
     final vc = context.vc;
     final incoming = app.incomingRequests;
     final sent = Privacy.sent(app.uid, app.contactRequests);
-    Widget head(String s) => Padding(
-          padding: const EdgeInsets.fromLTRB(16, 18, 16, 4),
-          child: Text(s, style: TextStyle(color: vc.muted, fontSize: 13, fontWeight: FontWeight.w600)),
-        );
+    // Same layout as the website's Requests sheet (js/app.js showRequests):
+    // photo, name and @username, then Decline and Accept on the same line,
+    // each person on a soft card.
+    Widget head(String s) => SoftHeading(s, padding: const EdgeInsets.fromLTRB(4, 10, 4, 14));
     return Scaffold(
-      appBar: AppBar(title: Text(t('Requests'))),
+      appBar: softAppBar(context, t('Requests')),
       body: RefreshIndicator(
         onRefresh: app.loadContactRequests,
-        child: ListView(physics: const AlwaysScrollableScrollPhysics(), children: [
+        child: ListView(physics: const AlwaysScrollableScrollPhysics(), padding: const EdgeInsets.fromLTRB(18, 8, 18, 24), children: [
           if (incoming.isEmpty && sent.isEmpty)
             Padding(
-              padding: const EdgeInsets.all(32),
-              child: Text(t('No requests. When someone asks to message your private account, it shows here.'), textAlign: TextAlign.center, style: TextStyle(color: vc.muted)),
+              padding: const EdgeInsets.fromLTRB(14, 60, 14, 0),
+              child: Column(children: [
+                SoftIconWell(icon: Icons.person_add_alt_1_rounded, size: 64, color: vc.muted),
+                const SizedBox(height: 14),
+                Text(t('No requests. When someone asks to message your private account, it shows here.'), textAlign: TextAlign.center, style: TextStyle(color: vc.muted)),
+              ]),
             ),
           if (incoming.isNotEmpty) head(t('Wants to message you')),
           for (final r in incoming)
-            ListTile(
+            SoftRow(
               key: ValueKey('req-${r.id}'),
               leading: Avatar(name: app.nameOf(r.from), url: app.avatarUrl(app.profiles[r.from]), id: r.from, size: 44),
-              title: Text(app.nameOf(r.from), maxLines: 1, overflow: TextOverflow.ellipsis),
-              subtitle: app.profiles[r.from]?.username == null ? null : Text('@${app.profiles[r.from]!.username}', maxLines: 1, overflow: TextOverflow.ellipsis),
+              title: Text(app.nameOf(r.from)),
+              subtitle: app.profiles[r.from]?.username == null ? null : Text('@${app.profiles[r.from]!.username}'),
               trailing: _busy.contains(r.id)
                   ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))
                   : Row(mainAxisSize: MainAxisSize.min, children: [
-                      TextButton(onPressed: () => _answer(r, false), child: Text(t('Decline'), style: TextStyle(color: vc.danger))),
-                      const SizedBox(width: 4),
-                      FilledButton(style: compactFilledStyle(), onPressed: () => _answer(r, true), child: Text(t('Accept'))),
+                      SoftPillButton(label: t('Decline'), color: vc.danger, onTap: () => _answer(r, false)),
+                      const SizedBox(width: 10),
+                      SoftPillButton(label: t('Accept'), filled: true, onTap: () => _answer(r, true)),
                     ]),
             ),
           if (sent.isNotEmpty) head(t('Sent')),
           for (final r in sent)
-            ListTile(
+            SoftRow(
               leading: Avatar(name: app.nameOf(r.to), url: app.avatarUrl(app.profiles[r.to]), id: r.to, size: 44),
-              title: Text(app.nameOf(r.to), maxLines: 1, overflow: TextOverflow.ellipsis),
+              title: Text(app.nameOf(r.to)),
               trailing: Text(t('Request sent'), style: TextStyle(color: vc.muted, fontSize: 13)),
             ),
         ]),

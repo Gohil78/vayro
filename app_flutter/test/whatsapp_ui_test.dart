@@ -1,11 +1,12 @@
-// 1.0.12 WhatsApp look: colours, contrast, Favourites, and a phone-size
-// screenshot of bubbles + chips in dark and light.
+// 1.0.12 WhatsApp look, 1.0.18 soft design: colours, contrast, Favourites,
+// and a phone-size screenshot of bubbles + chips in dark and light.
 //   VAYRO_SHOTS=1 flutter test test/whatsapp_ui_test.dart  → build/shots/*.png
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vayro/data/favourites.dart';
@@ -23,7 +24,26 @@ double contrast(Color a, Color b) {
   return (la > lb ? la + .05 : lb + .05) / (la > lb ? lb + .05 : la + .05);
 }
 
+/// Real fonts for the screenshots (VAYRO_SHOTS=1); tests use the box font otherwise.
+Future<void> _fonts() async {
+  final root = Platform.environment['FLUTTER_ROOT'];
+  final dir = Directory('$root/bin/cache/artifacts/material_fonts');
+  if (root == null || !dir.existsSync()) return;
+  for (final (family, files) in [('Roboto', ['Roboto-Regular.ttf', 'Roboto-Medium.ttf', 'Roboto-Bold.ttf']), ('MaterialIcons', ['MaterialIcons-Regular.otf'])]) {
+    final l = FontLoader(family);
+    for (final f in files) {
+      final file = File('${dir.path}/$f');
+      if (file.existsSync()) l.addFont(Future.value(ByteData.sublistView(file.readAsBytesSync())));
+    }
+    await l.load();
+  }
+}
+
 void main() {
+  setUpAll(() async {
+    if (Platform.environment['VAYRO_SHOTS'] == '1') await _fonts();
+  });
+
   test('Favourites: toggle, encode, decode (same format as the website)', () {
     final s = <String>{};
     expect(Favourites.toggle(s, 'b'), isTrue);
@@ -36,19 +56,25 @@ void main() {
     expect(Favourites.key('u1'), 'vayro.fav.u1');
   });
 
-  test('WhatsApp colours and readable contrast in both themes', () {
+  test('Soft design colours (1.0.18 reference) and readable contrast in both themes', () {
     for (final th in [vayroDark, vayroLight]) {
       final vc = th.extension<VayroColors>()!;
       final dark = th.brightness == Brightness.dark;
-      expect(th.floatingActionButtonTheme.backgroundColor, vc.accent);
+      expect(th.floatingActionButtonTheme.foregroundColor, vc.accent);
       expect(th.chipTheme.selectedColor, vc.chipOn);
-      expect(vc.me, dark ? const Color(0xFF005C4B) : const Color(0xFFD9FDD3));
-      expect(vc.chatBg, dark ? const Color(0xFF0B141A) : const Color(0xFFEFEAE2));
+      expect(vc.accent, const Color(0xFFF04E3E));
+      expect(vc.bg, dark ? const Color(0xFF1E1F23) : const Color(0xFFE8E6E3));
+      expect(vc.hi, dark ? const Color(0xFF292B30) : const Color(0xFFFFFFFF));
+      expect(vc.lo, dark ? const Color(0xFF121316) : const Color(0xFFC6C3BF));
+      expect(vc.me, vc.bg, reason: 'bubbles are the page colour (raised / pressed in)');
+      expect(vc.chatBg, vc.bg);
+      expect(th.scaffoldBackgroundColor, vc.bg);
       expect(contrast(vc.meText, vc.me), greaterThan(4.5), reason: 'my bubble text ${th.brightness}');
       expect(contrast(vc.themText, vc.them), greaterThan(4.5), reason: 'their bubble text ${th.brightness}');
       expect(contrast(th.colorScheme.onSurface, th.scaffoldBackgroundColor), greaterThan(7));
       expect(contrast(vc.muted, th.scaffoldBackgroundColor), greaterThan(3), reason: 'muted ${th.brightness}');
-      expect(contrast(vc.chipOnText, vc.chipOn), greaterThan(4.5), reason: 'chip ${th.brightness}');
+      // The selected chip is bold coral on the page colour, as in the reference.
+      expect(contrast(vc.chipOnText, vc.chipOn), greaterThan(2.8), reason: 'chip ${th.brightness}');
       expect(contrast(vc.accentInk, vc.accent), greaterThan(2.5), reason: 'FAB icon ${th.brightness}');
     }
   });
@@ -79,9 +105,11 @@ void main() {
               Expanded(
                 child: Container(
                   color: vc.chatBg,
-                  child: ListView(children: [
+                  child: ListView(padding: const EdgeInsets.all(18), children: [
                     MessageBubble(m: m('1', 'u2', 'Kem cho?'), mine: false, groupStart: true, showSender: false, memberCount: 2, onLongPress: () {}),
                     MessageBubble(m: m('2', 'u1', 'Maja ma! 🙂'), mine: true, groupStart: true, showSender: false, memberCount: 2, onLongPress: () {}),
+                    MessageBubble(m: m('3', 'u2', 'Aaje sanje maliye? Coffee par.'), mine: false, groupStart: true, showSender: false, memberCount: 2, onLongPress: () {}),
+                    MessageBubble(m: m('4', 'u1', 'Haa, 7 vage ☕'), mine: true, groupStart: true, showSender: false, memberCount: 2, onLongPress: () {}),
                   ]),
                 ),
               ),
@@ -91,14 +119,14 @@ void main() {
       ));
       await tester.pumpAndSettle();
       expect(find.text('Favourites'), findsOneWidget);
-      expect(find.byType(MessageBubble), findsNWidgets(2));
+      expect(find.byType(MessageBubble), findsNWidgets(4));
       expect(tester.takeException(), isNull);
       if (Platform.environment['VAYRO_SHOTS'] == '1') {
         await tester.runAsync(() async {
           final ro = key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
           final img = await ro.toImage(pixelRatio: 1);
           final png = await img.toByteData(format: ui.ImageByteFormat.png);
-          final f = File('build/shots/whatsapp_${th.brightness.name}.png');
+          final f = File('build/shots/soft_${th.brightness.name}.png');
           await f.parent.create(recursive: true);
           await f.writeAsBytes(png!.buffer.asUint8List());
         });

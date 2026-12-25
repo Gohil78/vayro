@@ -4,6 +4,7 @@ import '../../data/avatar_cache.dart';
 import '../../data/models.dart';
 import '../../i18n/i18n.dart';
 import '../theme.dart';
+import 'soft.dart';
 
 int hueOf(String? id) {
   var x = 0;
@@ -24,8 +25,8 @@ class Avatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final bg = HSLColor.fromAHSL(1, hueOf(id ?? name).toDouble(), .35, dark ? .28 : .42).toColor();
+    // Soft design: hsl(hue 60% 52%) with a white bold letter, both themes.
+    final bg = HSLColor.fromAHSL(1, hueOf(id ?? name).toDouble(), .6, .52).toColor();
     final letters = name.replaceAll('@', '').trim().split(RegExp(r'\s+')).where((s) => s.isNotEmpty).take(2).map((s) => s.characters.first.toUpperCase()).join();
     final fallback = Container(
       width: size,
@@ -34,7 +35,7 @@ class Avatar extends StatelessWidget {
       decoration: BoxDecoration(color: bg, shape: BoxShape.circle),
       child: group
           ? Icon(Icons.groups_rounded, color: Colors.white, size: size * .5)
-          : Text(letters.isEmpty ? '?' : letters, style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: size * .38)),
+          : Text(letters.isEmpty ? '?' : letters, style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: size * .38)),
     );
     if (url == null) return fallback;
     // Saved on the phone (works offline), else from the network (and saved).
@@ -110,25 +111,50 @@ class SheetAction<T> {
 }
 
 /// Bottom action sheet with an optional header; resolves the picked value.
+/// Soft design: a raised card floating 12 px above the bottom (CSS `.sheet`).
 Future<T?> actionSheet<T>(BuildContext context, List<SheetAction<T>> items, {String? header, Widget? top}) => showModalBottomSheet<T>(
       context: context,
       isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      showDragHandle: false,
+      elevation: 0,
+      barrierColor: Colors.black.withValues(alpha: .3),
       builder: (c) => SafeArea(
-        child: SingleChildScrollView(
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            if (header != null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-                child: Text(header, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16)),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(c).height * .75),
+            child: SoftBox(
+              radius: 26,
+              padding: const EdgeInsets.all(10),
+              child: Material(
+                type: MaterialType.transparency,
+                child: SingleChildScrollView(
+                  child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    if (header != null)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
+                        child: Text(header, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16, color: c.vc.text)),
+                      ),
+                    ?top,
+                    for (final it in items)
+                      InkWell(
+                        borderRadius: BorderRadius.circular(16),
+                        onTap: () => Navigator.pop(c, it.value),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+                          child: Row(children: [
+                            Icon(it.icon, size: 21, color: it.danger ? c.vc.danger : c.vc.text),
+                            const SizedBox(width: 14),
+                            Expanded(child: Text(it.label, style: TextStyle(fontSize: 15.5, color: it.danger ? c.vc.danger : c.vc.text))),
+                          ]),
+                        ),
+                      ),
+                  ]),
+                ),
               ),
-            ?top,
-            for (final it in items)
-              ListTile(
-                leading: Icon(it.icon, color: it.danger ? c.vc.danger : null),
-                title: Text(it.label, style: it.danger ? TextStyle(color: c.vc.danger) : null),
-                onTap: () => Navigator.pop(c, it.value),
-              ),
-          ]),
+            ),
+          ),
         ),
       ),
     );

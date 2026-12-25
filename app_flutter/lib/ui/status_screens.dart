@@ -19,6 +19,7 @@ import '../i18n/i18n.dart';
 import '../util/format.dart';
 import 'theme.dart';
 import 'widgets/common.dart';
+import 'widgets/soft.dart';
 
 Color colorOfHex(String hex) {
   final h = hex.replaceAll('#', '');
@@ -59,7 +60,7 @@ class UploadRing extends StatelessWidget {
               key: const ValueKey('upload-ring'),
               value: failed ? 1 : (progress != null && progress! > 0 ? progress : null),
               strokeWidth: 2.6,
-              color: failed ? context.vc.danger : const Color(0xFF25D366),
+              color: failed ? context.vc.danger : const Color(0xFFF04E3E),
               backgroundColor: context.vc.muted.withValues(alpha: .25),
             ),
           ),
@@ -115,7 +116,7 @@ class _RingPainter extends CustomPainter {
         ..style = PaintingStyle.stroke
         ..strokeWidth = 2.4
         ..strokeCap = StrokeCap.round
-        ..color = seen[i] ? seenColor : const Color(0xFF25D366);
+        ..color = seen[i] ? seenColor : const Color(0xFFF04E3E);
       canvas.drawArc(rect.deflate(1.2), -math.pi / 2 + i * (sweep + gap) + gap / 2, sweep, false, p);
     }
   }
@@ -149,7 +150,7 @@ class _StatusSectionState extends State<StatusSection> {
         final up = uploadSummary(st.uploads.items);
         if (!st.available) {
           return Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
             child: Text(t('Status will appear here after the next server update.'), style: TextStyle(color: vc.muted, fontSize: 13)),
           );
         }
@@ -158,57 +159,45 @@ class _StatusSectionState extends State<StatusSection> {
         final groups = st.groups;
         final recent = groups.where((g) => !g.allSeen).toList();
         final viewed = groups.where((g) => g.allSeen).toList();
-        Widget row(StatusGroup g) => ListTile(
-              leading: StatusRing(seen: [for (final s in g.items) s.seen], child: Avatar(name: app.nameOf(g.userId), url: app.avatarUrl(app.profiles[g.userId]), id: g.userId, size: 44)),
-              title: Text(app.nameOf(g.userId), style: const TextStyle(fontWeight: FontWeight.w600)),
-              subtitle: Text(fmtListTime(g.latest), style: TextStyle(color: vc.muted, fontSize: 13)),
+        Widget row(StatusGroup g) => SoftRow(
+              leading: StatusRing(seen: [for (final s in g.items) s.seen], child: Avatar(name: app.nameOf(g.userId), url: app.avatarUrl(app.profiles[g.userId]), id: g.userId, size: 42)),
+              title: Text(app.nameOf(g.userId)),
+              subtitle: Text(fmtListTime(g.latest)),
               onTap: () => openStatusViewer(context, g.items, start: g.startIndex),
             );
-        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 4), child: Text(t('Status'), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 20))),
-          ListTile(
+        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          SoftRow(
             leading: Stack(clipBehavior: Clip.none, children: [
               if (up.running > 0 || up.failed > 0)
-                UploadRing(progress: up.running > 0 ? up.progress : null, failed: up.running == 0, child: Avatar(name: p?.name ?? '', url: app.avatarUrl(p), id: p?.id, size: 44))
+                UploadRing(progress: up.running > 0 ? up.progress : null, failed: up.running == 0, child: Avatar(name: p?.name ?? '', url: app.avatarUrl(p), id: p?.id, size: 42))
               else if (mine.isEmpty)
-                Padding(padding: const EdgeInsets.all(4), child: Avatar(name: p?.name ?? '', url: app.avatarUrl(p), id: p?.id, size: 44))
+                const SoftIconWell(icon: Icons.add_rounded)
               else
-                StatusRing(seen: [for (final _ in mine) true], child: Avatar(name: p?.name ?? '', url: app.avatarUrl(p), id: p?.id, size: 44)),
-              if (mine.isEmpty && up.running == 0 && up.failed == 0)
-                Positioned(
-                  right: 0,
-                  bottom: 0,
-                  child: Container(
-                    width: 20,
-                    height: 20,
-                    decoration: BoxDecoration(color: const Color(0xFF25D366), shape: BoxShape.circle, border: Border.all(color: Theme.of(context).scaffoldBackgroundColor, width: 2)),
-                    child: const Icon(Icons.add_rounded, size: 14, color: Colors.white),
-                  ),
-                ),
+                StatusRing(seen: [for (final _ in mine) true], child: Avatar(name: p?.name ?? '', url: app.avatarUrl(p), id: p?.id, size: 42)),
             ]),
-            title: Text(t('My status'), style: const TextStyle(fontWeight: FontWeight.w600)),
+            title: Text(t('My status')),
             subtitle: up.running > 0
-                ? Text(t('Sending… {p}', {'p': percentText(up.progress)}), key: const ValueKey('status-upload'), style: TextStyle(color: vc.muted, fontSize: 13))
+                ? Text(t('Sending… {p}', {'p': percentText(up.progress)}), key: const ValueKey('status-upload'))
                 : up.failed > 0
-                    ? Text(t('Status not sent. Tap to retry.'), key: const ValueKey('status-upload'), style: TextStyle(color: vc.danger, fontSize: 13))
-                    : Text(mine.isEmpty ? t('Tap to add status update') : fmtListTime(mine.last.createdAt), style: TextStyle(color: vc.muted, fontSize: 13)),
+                    ? Text(t('Status not sent. Tap to retry.'), key: const ValueKey('status-upload'), style: TextStyle(color: vc.danger))
+                    : Text(mine.isEmpty ? t('Tap to add status update') : fmtListTime(mine.last.createdAt)),
             onTap: () => up.failed > 0 && up.running == 0
                 ? failedUploadSheet(context, st.uploads)
                 : mine.isEmpty
                     ? addStatus(context)
                     : openStatusViewer(context, mine, start: 0),
             trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-              IconButton(tooltip: t('Photo or video'), icon: const Icon(Icons.photo_camera_outlined), onPressed: () => addStatus(context, kind: 'media')),
-              IconButton(tooltip: t('Text'), icon: const Icon(Icons.edit_outlined), onPressed: () => addStatus(context, kind: 'text')),
+              IconButton(tooltip: t('Photo or video'), icon: Icon(Icons.photo_camera_outlined, color: vc.muted), onPressed: () => addStatus(context, kind: 'media')),
+              IconButton(tooltip: t('Text'), icon: Icon(Icons.edit_outlined, color: vc.muted), onPressed: () => addStatus(context, kind: 'text')),
             ]),
           ),
-          if (recent.isNotEmpty) Padding(padding: const EdgeInsets.fromLTRB(16, 10, 16, 2), child: Text(t('Recent updates'), style: TextStyle(color: vc.muted, fontWeight: FontWeight.w600, fontSize: 13))),
+          if (recent.isNotEmpty) SoftHeading(t('Recent updates')),
           for (final g in recent) row(g),
-          if (viewed.isNotEmpty) Padding(padding: const EdgeInsets.fromLTRB(16, 10, 16, 2), child: Text(t('Viewed updates'), style: TextStyle(color: vc.muted, fontWeight: FontWeight.w600, fontSize: 13))),
+          if (viewed.isNotEmpty) SoftHeading(t('Viewed updates')),
           for (final g in viewed) row(g),
           if (groups.isEmpty && st.loaded)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+              padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
               child: Text(t('Status updates from your contacts show here for 24 hours.'), style: TextStyle(color: vc.muted, fontSize: 13)),
             ),
         ]);
@@ -308,7 +297,7 @@ class _TextStatusScreenState extends State<TextStatusScreen> {
       floatingActionButton: _c.text.trim().isEmpty
           ? null
           : FloatingActionButton(
-              backgroundColor: const Color(0xFF25D366),
+              backgroundColor: const Color(0xFFF04E3E),
               foregroundColor: Colors.white,
               onPressed: _post,
               child: _busy ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Icon(Icons.send_rounded),
@@ -404,7 +393,7 @@ class _MediaStatusScreenState extends State<MediaStatusScreen> {
                   ),
                 ),
                 const SizedBox(width: 8),
-                FloatingActionButton.small(backgroundColor: const Color(0xFF25D366), foregroundColor: Colors.white, onPressed: _send, child: const Icon(Icons.send_rounded)),
+                FloatingActionButton.small(backgroundColor: const Color(0xFFF04E3E), foregroundColor: Colors.white, onPressed: _send, child: const Icon(Icons.send_rounded)),
               ]),
             ),
           ),
