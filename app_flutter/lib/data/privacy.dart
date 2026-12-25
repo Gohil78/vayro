@@ -124,4 +124,18 @@ class Privacy {
 
   /// "Request sent" for a person I asked and who has not answered yet.
   static bool requestSentTo(String me, String other, Iterable<ContactRequest> all) => all.any((r) => r.from == me && r.to == other && r.pending);
+
+  /// Incoming pending requests not announced yet (1.0.19 notifications).
+  static List<ContactRequest> newIncoming(String me, Iterable<ContactRequest> all, Set<String> seen) => incoming(me, all).where((r) => !seen.contains(r.id)).toList();
+
+  /// Search result row: what to offer for this person (1.0.19).
+  /// `chat` = open / start a chat, `request` = "Send request" (private account
+  /// I may not reach yet), `requested` = my request is waiting.
+  static SearchAction searchAction({required String me, required Profile p, required bool supported, required bool directChat, required Iterable<ContactRequest> requests}) {
+    if (requestSentTo(me, p.id, requests)) return SearchAction.requested;
+    if (detailsHidden(me: me, p: p, supported: supported, directChat: directChat, requests: requests)) return SearchAction.request;
+    return SearchAction.chat;
+  }
 }
+
+enum SearchAction { chat, request, requested }

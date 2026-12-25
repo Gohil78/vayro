@@ -1,6 +1,9 @@
 // Translations (Gujarati, Hindi). Keys are the English strings used with t().
 // To add a string: wrap it in t('…') in the code, then add it here (missing ones fall back to English).
 export const GU = {
+ "Send request": "વિનંતી મોકલો",
+ "Requested": "વિનંતી કરી",
+ "wants to message you": "તમને મેસેજ કરવા માગે છે",
  "Could not change it. Please update Vayro and try again.": "બદલી શકાયું નહીં. Vayro અપડેટ કરીને ફરી પ્રયાસ કરો.",
  "Add to Favourites": "મનપસંદમાં ઉમેરો",
  "Remove from Favourites": "મનપસંદમાંથી દૂર કરો",
@@ -524,6 +527,9 @@ export const GU = {
  "Unlock hidden chats": "છુપાયેલી ચેટ ખોલો"
 };
 export const HI = {
+ "Send request": "अनुरोध भेजें",
+ "Requested": "अनुरोध किया",
+ "wants to message you": "आपको मैसेज करना चाहते हैं",
  "Could not change it. Please update Vayro and try again.": "बदल नहीं सका. Vayro अपडेट करके फिर कोशिश करें.",
  "Add to Favourites": "पसंदीदा में जोड़ें",
  "Remove from Favourites": "पसंदीदा से हटाएँ",

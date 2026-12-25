@@ -172,5 +172,9 @@
  "Got it": "समझ गया",
  "Add status": "स्टेटस जोड़ें",
  "Jump to latest": "नए मैसेज पर जाएं",
- "New call": "नई कॉल"
+ "New call": "नई कॉल",
+ "Send request": "अनुरोध भेजें",
+ "Requested": "अनुरोध किया",
+ "Message": "मैसेज",
+ "wants to message you": "आपको मैसेज करना चाहते हैं"
 }

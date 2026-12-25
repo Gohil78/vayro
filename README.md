@@ -14,6 +14,17 @@ It is plain HTML, CSS and JavaScript, with **no build step**.
 <!-- WHATS-NEW:START (generated from CHANGELOG.md by scripts/gen-whats-new.mjs) -->
 ## What's new
 
+### 1.0.19 — 2026-12-25
+
+- Hidden chats open fast: the right PIN or password no longer takes seconds to check, and it opens instantly again while the app stays open. The lock is as strong as before.
+- New chat requests show up at once, without leaving the app and coming back.
+- Private accounts get a notification when someone sends them a request. Tap it to open Requests.
+- New chat search: a private account shows a "Send request" button, then "Requested" until they answer. Public accounts show a chat button.
+- The tab bar is clear liquid glass now: no blur, a curved glass edge and highlight, and your chats stay visible behind it.
+- Updates: if you skipped versions, the update goes straight to the newest one, and What's new lists every version since yours.
+
+ગુજરાતી: છુપી ચેટ હવે ઝડપથી ખૂલે છે, નવી વિનંતીઓ તરત દેખાય છે અને તેની સૂચના આવે છે, ખાનગી એકાઉન્ટ માટે "વિનંતી મોકલો" બટન, નવો પારદર્શક ટૅબ બાર, અને અપડેટ સીધું નવી આવૃત્તિ પર જાય છે.
+
 ### 1.0.18 — 2026-12-25
 
 - New look: the whole app now uses a soft design. Warm grey pages, raised cards and buttons, pressed-in search and message fields, and a coral accent. Light and dark mode both have it.
@@ -77,16 +88,6 @@ It is plain HTML, CSS and JavaScript, with **no build step**.
 - Website: the same colours and the Favourites chip.
 
 ગુજરાતી: નવો WhatsApp જેવો દેખાવ (ડાર્ક અને લાઇટ), લીલા બટન અને બબલ, અને "મનપસંદ" ફિલ્ટર.
-
-### 1.0.11 — 2026-12-23
-
-- Private account: You → Account → Account privacy → Private. New people then send a request first; your photo, About and status stay hidden until you accept.
-- Messaging a private account shows "Request sent". Requests you get show at the top of Chats with Accept and Decline.
-- People you already chat with are not affected.
-- Works after the next server update; until then everyone stays public, as before.
-- Website: the same Account privacy setting, Requests and "Request sent".
-
-ગુજરાતી: હવે એકાઉન્ટ ખાનગી કરી શકો છો — નવા લોકો પહેલા વિનંતી મોકલશે, તમે સ્વીકારો પછી જ ફોટો, About અને સ્ટેટસ દેખાશે.
 
 Older versions: [CHANGELOG.md](CHANGELOG.md).
 <!-- WHATS-NEW:END -->

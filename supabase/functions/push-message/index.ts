@@ -113,6 +113,68 @@ async function soft<T>(p: PromiseLike<{ data: T | null; error: unknown }>): Prom
   }
 }
 
+/**
+ * 1.0.19: a contact request to a private account. Called by the trigger
+ * `vayro_request_push` on public.contact_requests (migration
+ * 2026-12-25-request-push.sql) with { request_id }. The owner gets
+ * "<name> / wants to message you"; tapping it opens Requests in the app.
+ */
+// deno-lint-ignore no-explicit-any
+async function pushRequest(sb: any, sa: ServiceAccount, requestId: string): Promise<Response> {
+  const { data: r } = await sb.from('contact_requests').select('id, from_user, to_user, status').eq('id', requestId).maybeSingle();
+  if (!r || r.status !== 'pending') return json({ skipped: 'no pending request' });
+  const [{ data: profs }, blocks, { data: targets, error: tErr }] = await Promise.all([
+    sb.from('profiles').select('id, username, display_name').in('id', [r.from_user]),
+    soft(sb.from('blocks').select('blocker, blocked').or(`and(blocker.eq.${r.to_user},blocked.eq.${r.from_user}),and(blocker.eq.${r.from_user},blocked.eq.${r.to_user})`)),
+    sb.from('vayro_push_targets').select('user_id, token, platform').eq('user_id', r.to_user),
+  ]);
+  if (tErr) return json({ error: `push tokens: ${tErr.message}` }, 500);
+  if (((blocks as Row[] | null) || []).length) return json({ skipped: 'blocked' });
+  const sender = (profs || [])[0] as Row | undefined;
+  const title = (sender?.display_name as string | undefined)?.trim() || (sender?.username ? '@' + sender.username : 'Vayro');
+  const body = 'wants to message you';
+  const data: Record<string, string> = { type: 'request', chat: 'requests', req: r.id, tag: 'requests', title, body };
+  const dead: string[] = [];
+  let token: string | null = null;
+  const sends: Promise<string>[] = [];
+  for (const t of (targets || []) as { token: string; platform: string | null }[]) {
+    if (!t.token) continue;
+    const android = (t.platform ?? 'android') === 'android';
+    const message: Row = android
+      ? {
+        token: t.token,
+        notification: { title, body },
+        data,
+        android: {
+          priority: 'HIGH',
+          ttl: '86400s',
+          notification: { channel_id: 'messages', tag: 'requests', icon: 'ic_stat_vayro', sound: 'default', notification_priority: 'PRIORITY_HIGH', visibility: 'PRIVATE' },
+        },
+      }
+      : {
+        token: t.token,
+        data,
+        webpush: { headers: { Urgency: 'high', TTL: '86400' } },
+        apns: { headers: { 'apns-priority': '10' }, payload: { aps: { alert: { title, body }, sound: 'default', 'thread-id': 'requests' } } },
+      };
+    token ??= await fcmAccessToken(sa);
+    sends.push(fetch(`https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ message }),
+    }).then(async (res) => {
+      if (res.ok) return 'ok';
+      const txt = await res.text();
+      if (res.status === 404 || /UNREGISTERED|registration-token-not-registered/i.test(txt)) dead.push(t.token);
+      return `${res.status}: ${txt.slice(0, 160)}`;
+    }).catch((e) => String(e)));
+  }
+  const results = await Promise.all(sends);
+  for (const d of dead) await soft(sb.rpc('vayro_drop_push_token', { p_token: d }));
+  const failed = results.filter((x) => x !== 'ok');
+  return json({ request: true, sent: results.length - failed.length, failed: failed.length });
+}
+
 Deno.serve(async (req) => {
   if (req.method !== 'POST') return json({ error: 'POST only' }, 405);
   const url = env('SUPABASE_URL');
@@ -128,7 +190,8 @@ Deno.serve(async (req) => {
   let sa: ServiceAccount;
   try { sa = JSON.parse(raw); } catch { return json({ error: 'FCM_SERVICE_ACCOUNT is not valid JSON' }, 500); }
 
-  const { message_id } = await req.json().catch(() => ({}));
+  const { message_id, request_id } = await req.json().catch(() => ({}));
+  if (request_id) return await pushRequest(sb, sa, String(request_id));
   if (!message_id) return json({ error: 'message_id missing' }, 400);
 
   const { data: msg } = await sb.from('messages')

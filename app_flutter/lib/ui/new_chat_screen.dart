@@ -57,8 +57,8 @@ class _NewChatScreenState extends State<NewChatScreen> {
     }
   }
 
-  Future<void> _start(Map<String, dynamic> u) async {
-    if (_busy) return;
+  Future<void> _start(Map<String, dynamic> u, {bool force = false}) async {
+    if (_busy && !force) return;
     setState(() => _busy = true);
     final app = context.read<VayroApp>();
     try {
@@ -85,9 +85,31 @@ class _NewChatScreenState extends State<NewChatScreen> {
     }
   }
 
+  /// "Send request" on a private account (1.0.19); the row then says
+  /// "Requested" until they answer.
+  Future<void> _request(Map<String, dynamic> u) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    final app = context.read<VayroApp>();
+    try {
+      app.profiles[u['id'] as String] = app.profiles[u['id']]?.merge(u) ?? Profile(u);
+      final reach = await app.requestContact(u['id'] as String);
+      if (!mounted) return;
+      if (reach == ReachResult.accepted) {
+        await _start(u, force: true);
+        return;
+      }
+      toast(context, reach == ReachResult.blocked ? t('You can’t message this person') : t('Request sent'));
+    } catch (e) {
+      if (mounted) toast(context, Privacy.friendlyError(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final app = context.read<VayroApp>();
+    final app = context.watch<VayroApp>();
     final vc = context.vc;
     return Scaffold(
       appBar: AppBar(title: Text(t('New chat'))),
@@ -121,13 +143,28 @@ class _NewChatScreenState extends State<NewChatScreen> {
                             final u = _results[i];
                             final p = app.profiles[u['id']]?.merge(u) ?? Profile(u);
                             final hidden = app.detailsHidden(p);
-                            final sent = app.requestSentTo(p.id);
+                            final action = app.me == null
+                                ? SearchAction.chat
+                                : Privacy.searchAction(me: app.uid, p: p, supported: app.privacyReady, directChat: app.hasDirectChatWith(p.id), requests: app.contactRequests);
                             return ListTile(
                               leading: Avatar(name: p.name, url: app.avatarUrl(p), id: p.id, size: 42),
                               title: Text(p.name),
                               subtitle: Text('@${p.username ?? ''}${(p.about ?? '').isNotEmpty && !hidden ? ' · ${p.about}' : ''}', maxLines: 1, overflow: TextOverflow.ellipsis),
-                              trailing: sent ? Text(t('Request sent'), style: TextStyle(color: vc.muted, fontSize: 13)) : (hidden ? Icon(Icons.lock_outline_rounded, size: 18, color: vc.muted) : null),
-                              onTap: () => _start(u),
+                              trailing: switch (action) {
+                                SearchAction.request => FilledButton(style: compactFilledStyle(), onPressed: _busy ? null : () => _request(u), child: Text(t('Send request'))),
+                                SearchAction.requested => FilledButton(style: compactFilledStyle(), onPressed: null, child: Text(t('Requested'))),
+                                SearchAction.chat => IconButton(tooltip: t('Message'), icon: Icon(Icons.chat_bubble_outline_rounded, color: vc.accent), onPressed: () => _start(u)),
+                              },
+                              onTap: () {
+                                switch (action) {
+                                  case SearchAction.request:
+                                    _request(u);
+                                  case SearchAction.requested:
+                                    toast(context, t('Request sent'));
+                                  case SearchAction.chat:
+                                    _start(u);
+                                }
+                              },
                             );
                           },
                         ),

@@ -639,6 +639,8 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
     }
     _db = _prefsCh = _reqCh = _presence = null;
     realtimeOk = false;
+    _requestsSeen.clear();
+    _requestsPrimed = false;
     _pollTimer?.cancel();
     _seenTimer?.cancel();
     _refreshTimer?.cancel();
@@ -689,6 +691,7 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
         _track(true);
         _seen();
         await loadChats();
+        unawaited(loadContactRequests());
         _events.add(const Resync());
         unawaited(_rpcQuiet('mark_delivered', {'p_chat': null}));
         final open = openChatId;
@@ -1092,27 +1095,69 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
   List<ContactRequest> get incomingRequests => me == null ? const [] : Privacy.incoming(uid, contactRequests);
   bool requestSentTo(String other) => me != null && Privacy.requestSentTo(uid, other, contactRequests);
 
+  /// Incoming requests already announced (local notification), so a reload
+  /// never shows the same one twice.
+  final Set<String> _requestsSeen = {};
+  bool _requestsPrimed = false;
+
   Future<void> loadContactRequests() async {
     if (me == null || !privacyReady) return;
+    _subscribeRequests();
     try {
       final rows = await sb.from('contact_requests').select().order('created_at', ascending: false).limit(200);
+      final hadDirect = contactRequests.where((r) => r.accepted).map((r) => r.id).toSet();
       contactRequests
         ..clear()
         ..addAll(rows.map(ContactRequest.new));
       await loadPeople(contactRequests.map((r) => r.other(uid)));
-      _subscribeRequests();
+      _announceNewRequests();
       notifyListeners();
+      // A request was just accepted (by me on another device or by them):
+      // the one-to-one chat exists now, show it in the list at once.
+      if (contactRequests.any((r) => r.accepted && !hadDirect.contains(r.id))) unawaited(loadChats());
     } catch (e) {
       debugPrint('contact requests: $e');
     }
   }
 
+  /// New incoming requests while the app is in the background (alive) and
+  /// no server push is set up: a local notification, like messages.
+  void _announceNewRequests() {
+    final fresh = Privacy.newIncoming(uid, contactRequests, _requestsSeen);
+    _requestsSeen.addAll(Privacy.incoming(uid, contactRequests).map((r) => r.id));
+    if (!_requestsPrimed) {
+      _requestsPrimed = true; // the first load is what was already there
+      return;
+    }
+    if (resumed || Notifier.pushActive) return;
+    for (final r in fresh) {
+      if (blocked.contains(r.from)) continue;
+      final p = profiles[r.from];
+      unawaited(Notifier.showSimple(chatId: Notifier.requestsPayload, title: p?.name ?? 'Vayro', body: t('wants to message you')));
+    }
+  }
+
+  /// Live requests (1.0.19). Before, the channel was created only after the
+  /// first load and _rejoinRealtime dropped it on every reconnect without
+  /// making it again, so new requests showed up only after a restart.
   void _subscribeRequests() {
-    if (_reqCh != null) return;
+    if (_reqCh != null || me == null || !privacyReady) return;
     _reqCh = sb
         .channel('requests:$uid')
         .onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: 'contact_requests', callback: (_) => unawaited(loadContactRequests()))
-        .subscribe();
+        .subscribe((status, _) {
+      if (status == RealtimeSubscribeStatus.subscribed) {
+        // Catch up on anything that came while the channel was down.
+        unawaited(loadContactRequests());
+      } else if (status == RealtimeSubscribeStatus.channelError || status == RealtimeSubscribeStatus.timedOut) {
+        final ch = _reqCh;
+        _reqCh = null;
+        if (ch != null) unawaited(sb.removeChannel(ch));
+        Future.delayed(const Duration(seconds: 5), () {
+          if (me != null) _subscribeRequests();
+        });
+      }
+    });
   }
 
   /// Switch my account between public and private.
@@ -1462,11 +1507,15 @@ class VayroApp extends ChangeNotifier with WidgetsBindingObserver {
               notifyListeners();
             })
         .subscribe();
-    // Safety net: while realtime is down, refresh the chat list every 8 s
-    // (open chats poll on their own, see ChatController).
+    _subscribeRequests();
+    // Safety net: while realtime is down, refresh the chat list (and the
+    // requests) every 8 s (open chats poll on their own, see ChatController).
     _pollTimer?.cancel();
     _pollTimer = Timer.periodic(const Duration(seconds: 8), (_) {
-      if (!realtimeOk && resumed && me != null) unawaited(loadChats());
+      if (!realtimeOk && resumed && me != null) {
+        unawaited(loadChats());
+        unawaited(loadContactRequests());
+      }
     });
   }
 

@@ -10,6 +10,7 @@ import 'status_screens.dart';
 import '../calls/call_manager.dart';
 import '../calls/call_screen.dart';
 import '../data/models.dart';
+import '../push/notifier.dart';
 import '../data/update_checker.dart';
 import '../data/vayro_app.dart';
 import '../i18n/i18n.dart';
@@ -67,6 +68,13 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _openPending() async {
     final id = _app.pendingOpen.value;
     if (id == null || !mounted) return;
+    if (id == Notifier.requestsPayload) {
+      _app.pendingOpen.value = null;
+      Navigator.of(context).popUntil((r) => r.isFirst);
+      unawaited(_app.loadContactRequests());
+      await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const RequestsScreen()));
+      return;
+    }
     var chatId = id.startsWith('call:') ? id.substring(5) : id;
     if (!_app.chats.containsKey(chatId)) await _app.loadChats();
     if (!mounted) return;

@@ -1,6 +1,6 @@
 // Vayro service worker: offline app shell + CDN module cache.
 // Bump VERSION when you change files so phones pick up the update.
-const VERSION = 'hush-v3.12.0'; // 1.0.18: new soft icons (coral bubble on #E8E6E3)
+const VERSION = 'hush-v3.13.0'; // 1.0.19: Send request / Requested in New chat search
 const SHELL = [
   './', './index.html', './privacy.html', './manifest.webmanifest', './config.js',
   './css/app.css',
