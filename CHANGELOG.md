@@ -9,6 +9,14 @@ After editing, run `node scripts/gen-whats-new.mjs`: it writes the app's "What's
 sheet (`app_flutter/assets/whats_new.json`) and the "What's new" section of README.md
 (CI fails when they are out of date).
 
+## 1.0.20 — 2026-12-26
+
+- The website now uses the same soft design as the app: warm grey pages, raised cards and buttons, pressed-in fields, and a coral accent.
+- The website's bottom bar is clear glass, with tabs in the same order as the app: Chats, Updates, Calls, You.
+- Light and dark mode both have the new look.
+
+ગુજરાતી: વેબસાઇટ હવે એપ જેવી જ સૉફ્ટ ડિઝાઇનમાં છે: ગરમ ગ્રે પાનાં, ઉપસેલાં કાર્ડ અને બટન, કોરલ રંગ અને પારદર્શક ગ્લાસ નૅવ બાર, લાઇટ અને ડાર્ક બંનેમાં.
+
 ## 1.0.19 — 2026-12-25
 
 - Hidden chats open fast: the right PIN or password no longer takes seconds to check, and it opens instantly again while the app stays open. The lock is as strong as before.

@@ -98,6 +98,11 @@ Rules: never break existing features or E2E encryption; tests for new logic; nod
 - Tab bar: `LiquidGlassPainter` in `glass_nav.dart`: fully clear (no BackdropFilter, no tint), curved rim + top crescent highlight + inner glow, drop shadow drawn only outside the pill; selector pill white 4 % + 135° shine.
 - Updates: the checker already used release `latest`; now notes list every version since the installed one (whats_new.json from main via raw.githubusercontent), download() re-checks if the last check is >10 min old, and the What's new sheet after an update shows all versions since the last one seen (`WhatsNew.entriesBetween`). Tests: `test/fixes_1019_test.dart`.
 
+## Progress log 2026-12-26 (1.0.20 web soft UI, branch `feature/web-soft-1.0.20`)
+- New `css/soft.css` (loaded after css/app.css) restyles the website to the 1.0.18 soft design: same light/dark colours and coral accent #F04E3E, raised cards/buttons, inset fields, clear glass nav. index.html theme-color #1e1f23; applyTheme uses #e8e6e3 / #1e1f23.
+- js/app.js: tab order is now Chats, Updates, Calls, You (`order4()` used everywhere); Updates/You tabs also used on wide screens (Status menu entry removed, Settings opens the You tab). sw.js hush-v3.14.0 caches css/soft.css. No change to crypto or data code.
+- pubspec 1.0.20+100017, CHANGELOG + What's new.
+
 ## Roadmap (owner's plan)
 - 1.0.20: website (js/, css/) restyled to the soft design of the app (1.0.18 reference colours), light + dark.
 - 1.0.21: Instagram-like Feed: posts with photos; public accounts' posts visible to everyone, private accounts' only to accepted followers (needs SQL: posts table + storage bucket + RLS using vayro_can_reach / contact_requests). App opens on Feed; 5-tab navbar; You tab becomes an Instagram-style profile (grid of posts) with settings behind a 3-line (☰) menu.

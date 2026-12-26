@@ -26,7 +26,7 @@ const THEME_KEY = 'hush.theme';
 function applyTheme(t) {
   const mode = t || localStorage.getItem(THEME_KEY) || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
   document.documentElement.dataset.theme = mode;
-  document.querySelector('meta[name=theme-color]')?.setAttribute('content', mode === 'light' ? '#faf8f3' : '#000000');
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', mode === 'light' ? '#e8e6e3' : '#1e1f23');
   setNativeTheme(mode !== 'light');
   return mode;
 }
@@ -62,7 +62,7 @@ function consentBlock(checkbox) {
     checkbox ? h('label', { class: 'check' }, checkbox, h('span', null, 'I have read this notice and I agree. · મેં આ સૂચના વાંચી છે અને હું સંમત છું.')) : null);
 }
 
-const order4 = () => ['updates', 'calls', 'chats', 'you'];
+const order4 = () => ['chats', 'updates', 'calls', 'you']; // 1.0.20: same tab order as the app
 
 // ------------------------------------------------------------------ App
 class App {
@@ -929,7 +929,7 @@ class App {
   // ---------------------------------------------------------------- tabs (mobile)
   showTab(tab) {
     if (tab === this.tab && tab === 'chats') { this.listEl.scrollTo({ top: 0, behavior: 'smooth' }); return; }
-    const order = ['updates', 'calls', 'chats', 'you'];
+    const order = order4();
     const dir = Math.sign(order.indexOf(tab) - order.indexOf(this.tab));
     this.tab = tab; this.shell.dataset.tab = tab;
     // Start the glass selector first: it runs on the compositor, so drawing the
@@ -950,7 +950,7 @@ class App {
   renderTabbar() {
     if (!this.tabbar) return;
     const unread = this.visibleChats().filter((c) => !this.prefs.isArchived(c.id) && !this.prefs.isMuted(c.id) && (c.unread || this.prefs.get(c.id).marked_unread)).length;
-    const order = ['updates', 'calls', 'chats', 'you'];
+    const order = order4();
     // BUG FIX (selector not sliding): the bar used to be rebuilt with
     // replaceChildren() on every title / badge update, which also detached and
     // re-inserted the glass pill mid-move. Now the pill and the four buttons are
@@ -1096,7 +1096,7 @@ class App {
 
   /** Status store changed: redraw the Updates tab (if shown) and the tab badge. */
   onStatusChange() {
-    if (this.tab === 'updates' && this.tabBody && innerWidth <= 768) {
+    if (this.tab === 'updates' && this.tabBody) {
       const keep = this.tabBody.scrollTop;
       this.renderTabBody();
       this.tabBody.scrollTop = keep;
@@ -1119,7 +1119,6 @@ class App {
       ['users', t('New group'), () => this.newGroup()],
       ['archive', archivedN ? t('Archived ({n})', { n: archivedN }) : t('Archived'), () => { this.showTab('chats'); this.showArchived = true; this.renderChatList(); }],
       ['star', t('Starred messages'), () => this.showStarred()],
-      innerWidth > 768 && ['updates', t('Status'), () => openStatusSheet(this)],
       [document.documentElement.dataset.theme === 'light' ? 'moon' : 'sun', document.documentElement.dataset.theme === 'light' ? t('Dark mode') : t('Light mode'), () => this.toggleTheme()],
       ['settings', t('Settings'), () => this.openSettings()],
     ], { anchor });
@@ -1830,7 +1829,7 @@ class App {
 
   // ---------------------------------------------------------------- SETTINGS
   async openSettings() {
-    if (innerWidth <= 768 && this.shell && !this.view) { this.showTab('you'); return; }
+    if (this.shell && (!this.view || innerWidth >= 900)) { this.showTab('you'); return; }
     const s = sheet(h('div'), {});
     s.panel.lastChild.replaceWith(this.settingsContent(() => s.close()));
   }
