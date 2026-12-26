@@ -2,6 +2,16 @@
  "generated_from": "CHANGELOG.md",
  "versions": [
   {
+   "version": "1.0.20",
+   "date": "2026-12-26",
+   "items": [
+    "The website now uses the same soft design as the app: warm grey pages, raised cards and buttons, pressed-in fields, and a coral accent.",
+    "The website's bottom bar is clear glass, with tabs in the same order as the app: Chats, Updates, Calls, You.",
+    "Light and dark mode both have the new look."
+   ],
+   "gu": "વેબસાઇટ હવે એપ જેવી જ સૉફ્ટ ડિઝાઇનમાં છે: ગરમ ગ્રે પાનાં, ઉપસેલાં કાર્ડ અને બટન, કોરલ રંગ અને પારદર્શક ગ્લાસ નૅવ બાર, લાઇટ અને ડાર્ક બંનેમાં."
+  },
+  {
    "version": "1.0.19",
    "date": "2026-12-25",
    "items": [

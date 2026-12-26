@@ -1,9 +1,10 @@
 // Vayro service worker: offline app shell + CDN module cache.
 // Bump VERSION when you change files so phones pick up the update.
-const VERSION = 'hush-v3.13.0'; // 1.0.19: Send request / Requested in New chat search
+const VERSION = 'hush-v3.14.0'; // 1.0.20: soft design on the website (css/soft.css)
 const SHELL = [
   './', './index.html', './privacy.html', './manifest.webmanifest', './config.js',
   './css/app.css',
+  './css/soft.css',
   './js/app.js', './js/chatview.js', './js/calls.js', './js/crypto.js', './js/emoji.js',
   './js/media.js', './js/store.js', './js/supa.js', './js/util.js', './js/push.js', './js/official.js', './js/announce.js',
   './js/i18n.js', './js/i18n-dict.js', './js/native.js', './js/prefs.js', './js/p2p.js', './js/opfs-worker.js', './js/status.js', './js/offline.js', './js/privacy.js',
